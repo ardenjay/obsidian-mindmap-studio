@@ -43,18 +43,18 @@ import { layout as lay } from "../src/core/layout";
 import { parse as P, type MindNode } from "../src/core/parse";
 
 describe("drag-reorder 5.1 ＋ balanced-layout 2.1 findSlot", () => {
-  // 第一層：TSMC（高 50）在右；Camera（高 50）、FW（被拖的）在左
-  const { root } = P("- TSMC\n  - SW\n  - HW\n- Camera\n  - C1\n  - C2\n- FW\n  - Flash\n", "Parts");
+  // 第一層：Hardware（高 50）在右；Camera（高 50）、FW（被拖的）在左
+  const { root } = P("- Hardware\n  - SW\n  - HW\n- Camera\n  - C1\n  - C2\n- FW\n  - Flash\n", "Parts");
   const boxes = lay(root, () => ({ w: 60, h: 20 }), { hGap: 40, vGap: 10 });
-  const [tsmc, camera, fw] = root.children as [MindNode, MindNode, MindNode];
-  const [sw, hw] = tsmc.children as [MindNode, MindNode];
+  const [hardware, camera, fw] = root.children as [MindNode, MindNode, MindNode];
+  const [sw, hw] = hardware.children as [MindNode, MindNode];
   const [c1, c2] = camera.children as [MindNode, MindNode];
   const excluded = new Set<MindNode>([fw, fw.children[0]!]);
   const opts = { excluded: (n: MindNode) => excluded.has(n), isCollapsed: () => false, dragKind: "list" as const, maxReach: 120 };
   const b = (n: MindNode) => boxes.get(n)!;
 
-  it("版面前提：TSMC 在右，Camera 與 FW 在左", () => {
-    expect([b(tsmc).side, b(camera).side, b(fw).side]).toEqual(["right", "left", "left"]);
+  it("版面前提：Hardware 在右，Camera 與 FW 在左", () => {
+    expect([b(hardware).side, b(camera).side, b(fw).side]).toEqual(["right", "left", "left"]);
   });
 
   it("游標在節點上：照上／中／下區段（左側也一樣）", () => {
@@ -65,7 +65,7 @@ describe("drag-reorder 5.1 ＋ balanced-layout 2.1 findSlot", () => {
   it("右側空白處：左側最近的節點當父節點，依高度插在子節點之間（影片的情境）", () => {
     expect(findSlot(root, boxes, { x: b(sw).x - 10, y: b(sw).y - 4 }, opts)).toEqual({ node: sw, position: "before" });
     expect(findSlot(root, boxes, { x: b(sw).x - 10, y: (b(sw).y + b(sw).h + b(hw).y) / 2 + 3 }, opts)).toEqual({ node: hw, position: "before" });
-    expect(findSlot(root, boxes, { x: b(sw).x - 10, y: b(hw).y + b(hw).h + 2 }, opts)).toEqual({ node: tsmc, position: "inside" });
+    expect(findSlot(root, boxes, { x: b(sw).x - 10, y: b(hw).y + b(hw).h + 2 }, opts)).toEqual({ node: hardware, position: "inside" });
   });
 
   it("左側空白處：右側最近的節點當父節點", () => {
@@ -80,7 +80,7 @@ describe("drag-reorder 5.1 ＋ balanced-layout 2.1 findSlot", () => {
   });
 
   it("根的右側：超過右側最後一個 → 插在左側第一個之前（分界處）", () => {
-    const p = { x: b(root).x + b(root).w + 15, y: b(tsmc).y + b(tsmc).h + 30 };
+    const p = { x: b(root).x + b(root).w + 15, y: b(hardware).y + b(hardware).h + 30 };
     expect(findSlot(root, boxes, p, opts)).toEqual({ node: camera, position: "before" });
   });
 

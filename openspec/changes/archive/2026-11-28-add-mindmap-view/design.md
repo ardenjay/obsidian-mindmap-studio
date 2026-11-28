@@ -1,6 +1,6 @@
 ## Context
 
-新專案。使用者的 vault 在 Synology Drive 同步資料夾，筆記同時被 obsidian-web（網頁版）、全文與語意搜尋讀取，所以筆記必須維持一般 Markdown。已安裝 obsidian-enhancing-mindmap（可編輯但有自己的格式）與 obsidian-mindmap-nextgen（markmap，唯讀）。既有外掛開發慣例見 `/data/work/obsidian-plugin-lab`：外掛 id 帶 `-lab`、以腳本把產物複製到 vault 的外掛資料夾、搭配 Hot Reload。
+新專案。使用者的 vault 在 Synology Drive 同步資料夾，筆記同時被 obsidian-web（網頁版）、全文與語意搜尋讀取，所以筆記必須維持一般 Markdown。已安裝 obsidian-enhancing-mindmap（可編輯但有自己的格式）與 obsidian-mindmap-nextgen（markmap，唯讀）。既有外掛開發慣例（使用者的實驗用外掛）：外掛 id 帶 `-lab`、以腳本把產物複製到 vault 的外掛資料夾、搭配 Hot Reload。
 
 約束：只做桌機版；執行期不引入第三方套件；TDD。
 

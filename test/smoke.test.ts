@@ -15,3 +15,22 @@ describe("名稱與說明（settings 1.1）", () => {
     expect(/[\u4e00-\u9fff]/.test(manifest.description)).toBe(false);
   });
 });
+
+import versions from "../versions.json";
+import pkg from "../package.json";
+import { existsSync, readFileSync } from "node:fs";
+
+describe("publish-prep 2：上架所需檔案", () => {
+  it("manifest 有作者與網址；版本在 manifest、package.json、versions.json 一致", () => {
+    expect(manifest.author).toBe("Jay Tu");
+    expect(manifest.authorUrl).toBe("https://github.com/ardenjay");
+    expect(pkg.version).toBe(manifest.version);
+    expect((versions as Record<string, string>)[manifest.version]).toBe(manifest.minAppVersion);
+  });
+  it("README、MIT LICENSE、釋出流程都在", () => {
+    expect(readFileSync("README.md", "utf8")).toContain("# Mindmap Studio");
+    expect(readFileSync("LICENSE", "utf8")).toMatch(/MIT License[\s\S]*Jay Tu/);
+    expect(readFileSync(".github/workflows/release.yml", "utf8")).toContain("gh release create");
+    expect(existsSync("versions.json")).toBe(true);
+  });
+});

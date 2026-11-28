@@ -7,7 +7,7 @@ context: |
   開發方式：TDD（先寫會失敗的測試再實作）；核心邏輯（Markdown ⇄ 樹、編輯操作、版面配置）寫成不依賴 obsidian 的純函式，才測得到。
   文件與註解用繁體中文。
   部署：build 後把 main.js、manifest.json、styles.css 複製到 vault 的 .obsidian/plugins/<id>/，搭配 Hot Reload 外掛；
-  vault 在 /data/SynologyDrive/obsidian_vault（使用者的真實筆記，會同步出去——測試一律用臨時資料，不碰它）。
+  使用者的 vault 是真實筆記（會同步出去）——測試一律用臨時資料，不碰它。
   使用者已裝 obsidian-enhancing-mindmap 與 obsidian-mindmap-nextgen，本外掛 id 與指令名稱不可與之衝突。
 
 rules:

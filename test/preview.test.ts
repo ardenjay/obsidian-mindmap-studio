@@ -34,13 +34,13 @@ import { withPlaceholder } from "../src/core/preview";
 
 describe("drag-reorder 5.3 原位置的佔位節點", () => {
   it("在原父節點、原索引插入佔位節點", () => {
-    const t = md("- TSMC", "  - SW", "- FW", "  - Flash", "- Camera");
+    const t = md("- Hardware", "  - SW", "- FW", "  - Flash", "- Camera");
     const old = parse(t, "Parts").root;
     const op: Extract<EditOp, { type: "drop" }> = { type: "drop", path: [1], expect: "FW", target: [0, 0], targetExpect: "SW", position: "before" };
     const pv = previewDrop(t, "Parts", op)!;
     const r = withPlaceholder(pv.root, old, [1], pv.moved);
     expect(r).not.toBeNull();
-    expect(pv.root.children.map(c => (c === r ? "▮" : c.text))).toEqual(["TSMC", "▮", "Camera"]);
+    expect(pv.root.children.map(c => (c === r ? "▮" : c.text))).toEqual(["Hardware", "▮", "Camera"]);
     expect(pv.root.children[0]!.children.map(c => c.text)).toEqual(["FW", "SW"]);
   });
 

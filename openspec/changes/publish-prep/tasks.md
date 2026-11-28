@@ -7,9 +7,9 @@
 
 ## 2. 上架檔案
 
-- [ ] 2.1 manifest（author、authorUrl）、versions.json、package.json 版本
-- [ ] 2.2 README.md（英文）、LICENSE（MIT, Jay Tu）
-- [ ] 2.3 .github/workflows/release.yml
+- [x] 2.1 manifest（author、authorUrl）、versions.json、package.json 版本
+- [x] 2.2 README.md（英文）、LICENSE（MIT, Jay Tu）
+- [x] 2.3 .github/workflows/release.yml
 
 ## 3. 發佈（需使用者確認）
 

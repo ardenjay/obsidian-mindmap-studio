@@ -117,8 +117,8 @@ Ctrl+Z SHALL 復原 view 中最近一次編輯、Ctrl+Shift+Z SHALL 重做。復
 
 #### Scenario: 游標在空白處也能插入
 
-- **WHEN** 使用者把節點拖到「TSMC remove IMU」右側、其子節點 SW 左方的空白處，高度在 SW 之上
-- **THEN** 預覽顯示該節點將成為「TSMC remove IMU」的子節點、排在 SW 之前
+- **WHEN** 使用者把節點拖到「Hardware」右側、其子節點 Sensors 左方的空白處，高度在 SW 之上
+- **THEN** 預覽顯示該節點將成為「Hardware」的子節點、排在 SW 之前
 
 #### Scenario: 預覽樣式
 

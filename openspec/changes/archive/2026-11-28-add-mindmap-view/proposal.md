@@ -24,7 +24,7 @@
 
 ## Impact
 
-- 新 repo `/data/work/obsidian-mindmap`：`src/`（純函式核心 + obsidian 外殼）、`test/`、`manifest.json`、`styles.css`、esbuild 與 vitest 設定、部署腳本。
+- 新 repo：`src/`（純函式核心 + obsidian 外殼）、`test/`、`manifest.json`、`styles.css`、esbuild 與 vitest 設定、部署腳本。
 - 開發依賴：`obsidian`（型別）、`typescript`、`esbuild`、`vitest`；執行期不加第三方套件（自己畫 SVG）。
 - 部署到 vault 的 `.obsidian/plugins/mindmap-lab/`；只在使用者明確操作時寫入筆記，寫入走 Obsidian 的檔案 API。
 - 不支援手機版（`isDesktopOnly: true`），觸控操作留待之後的 change。
