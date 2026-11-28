@@ -5,8 +5,8 @@
 
 ## 2. 設定的純函式（src/core/appearance.ts）
 
-- [ ] 2.1 先寫失敗測試：預設設定、tiersFor（中＝現值、大小依倍率）、gapsFor、fitTransform（圖小不放大、圖大縮到放得下、下限 0.3、置中）
-- [ ] 2.2 實作
+- [x] 2.1 先寫失敗測試：預設設定、tiersFor（中＝現值、大小依倍率）、gapsFor、fitTransform（圖小不放大、圖大縮到放得下、下限 0.3、置中）
+- [x] 2.2 實作
 
 ## 3. 設定頁與套用
 
