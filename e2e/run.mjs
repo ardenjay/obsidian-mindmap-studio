@@ -30,6 +30,11 @@ const NOTE2 = "兩邊.md";
 // 第一層高度 A50、B20、C50、D20 → 分界在 A、B 之後：A B 在右，C D 在左
 const INITIAL2 = "- A\n  - a1\n  - a2\n- B\n- C\n  - c1\n  - c2\n- D\n";
 writeFileSync(join(VAULT, NOTE2), INITIAL2);
+const NOTE3 = "固定.md";
+// 重現使用者截圖：Video 有 7 個子節點最高，自動平衡會把它放在左邊
+const INITIAL3 = "- 動作\n  - **一手叉腰**\n  - 頭往另一邊倒\n  - 手掌\n  - 整隻手臂\n  - 每天 5 組\n- 作用\n- Video\n" +
+  [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
+writeFileSync(join(VAULT, NOTE3), INITIAL3);
 writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
 
 const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
@@ -389,7 +394,45 @@ try {
   await sleep(700);
   check("balanced：復原回原狀", (await read2()) === INITIAL2, await read2());
   await dragTo("A", "D", "top");
-  check("balanced：拖到另一側＝調整筆記中第一層的順序", (await read2()) === "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n", await read2());
+  check("balanced＋pinned：拖到另一側＝調整第一層順序，並在 frontmatter 固定到該側",
+    (await read2()) === '---\nmindmap-left: ["A"]\n---\n' + "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n", await read2());
+
+  // ── pinned-sides：拖到哪側就固定在哪側（記在 frontmatter）──────────────────
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-lab-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE3);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE3);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await sleep(500);
+  const read3 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE3);
+  const nodeTexts = await page.locator(".mindmap-lab-node text").allTextContents();
+  check("pinned：粗體記號不顯示（**一手叉腰** → 一手叉腰）", nodeTexts.includes("一手叉腰") && !nodeTexts.some(t => t.includes("**")), JSON.stringify(nodeTexts));
+  const rootP = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const vid = await rectOf("Video");
+  check("pinned：前提——Video 原本被自動分到左側", vid.x + vid.width < rootP.x);
+  // 把 Video 拖到右側「作用」的上緣 → 插在 動作 與 作用 之間、固定在右
+  const act = await rectOf("作用");
+  await page.mouse.move(vid.x + vid.width / 2, vid.y + vid.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(vid.x + 20, vid.y + 10, { steps: 4 });
+  await page.mouse.move(act.x + act.width / 2, act.y + 3, { steps: 14 });
+  await sleep(300);
+  const pvR = (await preview().count()) ? await preview().first().locator("rect").boundingBox() : null;
+  const rootNow = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  check("pinned：預覽中 Video 出現在右側", !!pvR && pvR.x > rootNow.x + rootNow.width, JSON.stringify({ pvR, rootNow }));
+  await page.mouse.up();
+  await sleep(800);
+  const t3 = await read3();
+  check("pinned：frontmatter 記錄 mindmap-right: [\"Video\"]", t3.startsWith('---\nmindmap-right: ["Video"]\n---\n'), t3);
+  const vid2 = await rectOf("Video"), root2 = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  check("pinned：放開後 Video 留在右側（重新平衡也不會跑回左邊）", vid2.x > root2.x + root2.width, JSON.stringify({ vid2, root2 }));
+  const clips = [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
+  check("pinned：內文只多了 frontmatter，第一層順序變成 動作、Video、作用",
+    t3.endsWith(INITIAL3.replace("- 作用\n- Video\n" + clips, "- Video\n" + clips + "- 作用\n")), t3);
 } catch (e) {
   check("執行過程沒有例外", false, e.stack ?? String(e));
 } finally {

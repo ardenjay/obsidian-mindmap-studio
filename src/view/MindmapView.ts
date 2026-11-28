@@ -13,6 +13,7 @@ import { keyToAction, navigate, type Action } from "../core/keymap";
 import { layout, type Box } from "../core/layout";
 import { parse, type MindNode } from "../core/parse";
 import { previewDrop, withPlaceholder } from "../core/preview";
+import { readSides, type Sides } from "../core/sides";
 import { carryOver, keyOf, pathOf } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-lab-view";
@@ -40,6 +41,8 @@ export class MindmapView extends ItemView {
   private file: TFile | null = null;
   /** 最近一次讀到的筆記原文：拖曳預覽用它跑 applyEdit */
   private text = "";
+  /** frontmatter 記錄的第一層左右固定（pinned-sides） */
+  private sides: Sides = { left: [], right: [] };
   private root: MindNode | null = null;
   private boxes = new Map<MindNode, Box>();
   private collapsed = new Set<MindNode>();
@@ -110,6 +113,7 @@ export class MindmapView extends ItemView {
     if (!this.file || !this.stage) return;
     const text = await this.app.vault.read(this.file);
     this.text = text;
+    this.sides = readSides(text);
     const old = this.root;
     const foldKeys = old ? this.keysOf(this.collapsed) : new Set<string>();
     const selKeys = old && this.selected ? this.keysOf(new Set([this.selected])) : new Set<string>();
@@ -160,12 +164,14 @@ export class MindmapView extends ItemView {
    * preview 裡的節點以預覽色呈現、dropNo 標成不可放置。
    */
   private draw(root: MindNode, isCollapsed: (n: MindNode) => boolean,
-               marks: { preview?: Set<MindNode>; dropNo?: MindNode | null }): Map<MindNode, Box> {
+               marks: { preview?: Set<MindNode>; dropNo?: MindNode | null }, sides: Sides = this.sides): Map<MindNode, Box> {
     this.stage.empty();
     this.depth = new Map();
     const walk = (n: MindNode, d: number) => { this.depth.set(n, d); n.children.forEach(c => walk(c, d + 1)); };
     walk(root, 0);
-    const boxes = layout(root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, isCollapsed);
+    const pinned = (n: MindNode) =>
+      sides.left.includes(n.text) ? "left" as const : sides.right.includes(n.text) ? "right" as const : undefined;
+    const boxes = layout(root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, isCollapsed, pinned);
 
     if (!this.centered) {
       // 整張圖水平置中、根節點垂直置中（balanced-layout 決策 5）：兩側都有節點時約等於根在正中央；
@@ -463,8 +469,16 @@ export class MindmapView extends ItemView {
       const key = t && tPath ? `${tPath.join(".")}|${t.position}` : "";
       if (key === current.key) return;
       const ok = !!(t && tPath && srcPath && dropCheck(root, srcPath, tPath, t.position));
+      // 會成為第一層節點時記下要固定的那一側（pinned-sides 決策 5）
+      let side: "left" | "right" | undefined;
+      if (t && t.node === root && t.position === "inside") {
+        const rb = origBoxes.get(root)!;
+        side = p.x < rb.x + rb.w / 2 ? "left" : "right";
+      } else if (t && t.position !== "inside" && root.children.includes(t.node)) {
+        side = origBoxes.get(t.node)?.side;
+      }
       const op: Extract<EditOp, { type: "drop" }> | null = ok && t && tPath && srcPath
-        ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition }
+        ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition, side }
         : null;
       const pv = op ? previewDrop(text, title, op) : null;
       current = { key, op: pv ? op : null };
@@ -472,7 +486,7 @@ export class MindmapView extends ItemView {
         // 照 GitMind：目標位置只畫被拖的節點本身（視為收合），原位置留橙色小標記
         const folded = carryOver(foldKeys, pv.root);
         this.placeholder = srcPath ? withPlaceholder(pv.root, root, srcPath, pv.moved) : null;
-        this.draw(pv.root, n => n === pv.moved || folded.has(n), { preview: new Set([pv.moved]) });
+        this.draw(pv.root, n => n === pv.moved || folded.has(n), { preview: new Set([pv.moved]) }, readSides(pv.text));
       } else {
         this.placeholder = null;
         this.draw(root, n => this.collapsed.has(n), { dropNo: t ? t.node : null });

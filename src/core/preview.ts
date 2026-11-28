@@ -6,12 +6,12 @@ import { applyEdit, nodeAt, type EditOp } from "./edit";
 import { parse, type MindNode } from "./parse";
 
 export function previewDrop(text: string, title: string, op: Extract<EditOp, { type: "drop" }>):
-  { root: MindNode; moved: MindNode } | null {
+  { root: MindNode; moved: MindNode; text: string } | null {
   const r = applyEdit(text, op);
   if (!r.ok || !r.focus) return null;
   const root = parse(r.text, title).root;
   const moved = nodeAt(root, r.focus);
-  return moved ? { root, moved } : null;
+  return moved ? { root, moved, text: r.text } : null;
 }
 
 /**
