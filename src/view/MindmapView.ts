@@ -194,7 +194,6 @@ export class MindmapView extends ItemView {
       g.appendChild(fold);
     }
 
-    g.addEventListener("dblclick", e => { e.stopPropagation(); this.select(n); this.startEdit(n, false); });
     return g;
   }
 
@@ -204,9 +203,15 @@ export class MindmapView extends ItemView {
 
   // ── 選取、收合、改字 ────────────────────────────────────────────────────────
 
+  /**
+   * 選取只換樣式、不重畫：重畫會把節點元素整批換掉，雙擊的第二下就點到另一個元素，
+   * 瀏覽器不會觸發 dblclick（使用者回報「點心智圖無法編輯」的原因）。
+   */
   private select(n: MindNode | null): void {
     this.selected = n;
-    this.render();
+    for (const el of Array.from(this.stage.querySelectorAll(".mindmap-lab-node"))) {
+      el.toggleClass("is-selected", (el as unknown as { _node: MindNode })._node === n);
+    }
     this.contentEl.focus();
   }
 
@@ -383,7 +388,12 @@ export class MindmapView extends ItemView {
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      if (!dragging) { this.select(hit); return; }
+      if (!dragging) {
+        this.select(hit);
+        // 雙擊（第二下的 mousedown，detail = 2）進入改字；自己判斷，不靠 dblclick 事件
+        if (hit && e.detail >= 2) this.startEdit(hit, false);
+        return;
+      }
       if (hit && hit.kind !== "root") {
         if (dropTarget && this.canDropOn(hit, dropTarget) && this.root) {
           const path = pathOf(this.root, hit)!, target = pathOf(this.root, dropTarget)!;

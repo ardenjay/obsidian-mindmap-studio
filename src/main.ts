@@ -24,6 +24,10 @@ export default class MindmapLabPlugin extends Plugin {
   }
 
   private async open(file: TFile): Promise<void> {
+    // 這篇已經有心智圖開著：切過去就好，不要再開一個
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE)
+      .find(l => (l.getViewState().state as { file?: string } | undefined)?.file === file.path);
+    if (existing) { await this.app.workspace.revealLeaf(existing); return; }
     const leaf = this.app.workspace.getLeaf("split", "vertical");
     await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path } });
   }

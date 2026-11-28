@@ -62,16 +62,31 @@ try {
   const node = text => page.locator(".mindmap-lab-node", { has: page.locator("text", { hasText: new RegExp(`^(☐ |☑ )?${text}$`) }) });
 
   // 開筆記 → 執行指令
-  await page.evaluate(async p => {
-    const leaf = window.app.workspace.getLeaf();
-    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
-    window.app.workspace.setActiveLeaf(leaf, { focus: true });
-  }, NOTE);
-  // 指令的 checkCallback 看的是「目前作用中的檔案」，要等 Obsidian 真的切過去
-  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE, { timeout: 10000 });
-  const cmd = await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  // Obsidian 剛開新 vault 時偶爾會自己重載一次，正在跑的 evaluate 會被丟掉：
+  // 把「開筆記 → 等它成為作用中檔案 → 執行指令 → 等圖畫出來」整段一起重試
+  let cmd = false;
+  for (let i = 0; ; i++) {
+    try {
+      await page.waitForFunction(() => window.app?.workspace?.layoutReady, null, { timeout: 30000 });
+      await page.evaluate(async p => {
+        const leaf = window.app.workspace.getLeaf();
+        await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+        window.app.workspace.setActiveLeaf(leaf, { focus: true });
+      }, NOTE);
+      // 指令的 checkCallback 看的是「目前作用中的檔案」，要等 Obsidian 真的切過去
+      await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE, { timeout: 10000 });
+      cmd = await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+      await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+      break;
+    } catch (e) {
+      if (i >= 4) throw e;
+      await sleep(1500);
+    }
+  }
   check("指令「以心智圖開啟目前筆記」存在且可執行", cmd === true);
-  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  await sleep(500);
+  check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-lab-view").length) === 1);
   await sleep(500);
   check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);
   check("根節點顯示檔名", (await page.locator(".mindmap-lab-node.is-root text").textContent()) === "測試");
@@ -85,6 +100,23 @@ try {
   await page.keyboard.press("Enter");
   await sleep(600);
   check("F2 改字寫回筆記（只改那一行）", (await read()) === INITIAL.replace("  - 訪談", "  - 使用者訪談"), await read());
+
+  // 雙擊改字（使用者回報「點心智圖無法編輯」）
+  await node("需求").dblclick();
+  const dblInput = await page.locator(".mindmap-lab-input").count();
+  check("雙擊節點出現改字輸入框", dblInput === 1);
+  if (dblInput) {
+    await page.locator(".mindmap-lab-input").fill("需求清單");
+    await page.keyboard.press("Enter");
+    await sleep(600);
+    check("雙擊改字寫回筆記", (await read()).includes("- 需求清單\n"), await read());
+    // 改回來，後面的步驟才對得上
+    await node("需求清單").click();
+    await page.keyboard.press("F2");
+    await page.locator(".mindmap-lab-input").fill("需求");
+    await page.keyboard.press("Enter");
+    await sleep(600);
+  }
 
   // Tab 新增子節點並輸入
   await node("設計").click();
