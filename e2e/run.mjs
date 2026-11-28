@@ -35,6 +35,11 @@ const NOTE3 = "固定.md";
 const INITIAL3 = "- 動作\n  - **一手叉腰**\n  - 頭往另一邊倒\n  - 手掌\n  - 整隻手臂\n  - 每天 5 組\n- 作用\n- Video\n" +
   [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
 writeFileSync(join(VAULT, NOTE3), INITIAL3);
+const NOTE4 = "標題.md";
+// 使用者實際的筆記結構：第一層是三個 # 標題，Video 最高 → 自動在左
+const INITIAL4 = "---\ntags: x\n---\n說明\n# 動作\n" + [1, 2, 3, 4, 5].map(i => `${i}. 步驟 ${i}\n`).join("") +
+  "# 作用\n段落\n# Video\n" + [1, 2, 3, 4, 5, 6, 7].map(i => `- 片段 ${i}\n`).join("");
+writeFileSync(join(VAULT, NOTE4), INITIAL4);
 writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
 
 const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
@@ -395,7 +400,7 @@ try {
   check("balanced：復原回原狀", (await read2()) === INITIAL2, await read2());
   await dragTo("A", "D", "top");
   check("balanced＋pinned：拖到另一側＝調整第一層順序，並在 frontmatter 固定到該側",
-    (await read2()) === '---\nmindmap-left: ["A"]\n---\n' + "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n", await read2());
+    (await read2()) === '---\nmindmap-left: ["C", "A", "D"]\nmindmap-right: ["B"]\n---\n' + "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n", await read2());
 
   // ── pinned-sides：拖到哪側就固定在哪側（記在 frontmatter）──────────────────
   await page.evaluate(async p => {
@@ -427,12 +432,40 @@ try {
   await page.mouse.up();
   await sleep(800);
   const t3 = await read3();
-  check("pinned：frontmatter 記錄 mindmap-right: [\"Video\"]", t3.startsWith('---\nmindmap-right: ["Video"]\n---\n'), t3);
+  check("pinned：frontmatter 記錄被拖的 Video，其他節點也凍結在原本的一側", t3.startsWith('---\nmindmap-right: ["動作", "Video", "作用"]\n---\n'), t3);
   const vid2 = await rectOf("Video"), root2 = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
   check("pinned：放開後 Video 留在右側（重新平衡也不會跑回左邊）", vid2.x > root2.x + root2.width, JSON.stringify({ vid2, root2 }));
   const clips = [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
   check("pinned：內文只多了 frontmatter，第一層順序變成 動作、Video、作用",
     t3.endsWith(INITIAL3.replace("- 作用\n- Video\n" + clips, "- Video\n" + clips + "- 作用\n")), t3);
+
+  // ── pinned-sides 修訂：使用者實際情境（標題）——Video 拖到右邊，其他節點不換邊 → 三個都在右 ──
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-lab-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE4);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE4);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await sleep(500);
+  const read4 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE4);
+  const r4 = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const v4 = await rectOf("Video"), z4 = await rectOf("作用");
+  check("freeze：前提——Video 在左、作用在右", v4.x + v4.width < r4.x && z4.x > r4.x + r4.width, JSON.stringify({ v4, z4, r4 }));
+  await page.mouse.move(v4.x + v4.width / 2, v4.y + v4.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(v4.x + 20, v4.y + 10, { steps: 4 });
+  await page.mouse.move(z4.x + z4.width / 2, z4.y + z4.height - 3, { steps: 14 });
+  await sleep(300);
+  await page.mouse.up();
+  await sleep(800);
+  const r4b = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const sidesNow = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r4b.x + r4b.width));
+  check("freeze：Video 拖到右邊後，三個第一層節點都在右邊", sidesNow.every(Boolean), JSON.stringify(sidesNow));
+  const t4 = await read4();
+  check("freeze：frontmatter 三個都記在右側、其他欄位不變", t4.startsWith('---\ntags: x\nmindmap-right: ["動作", "作用", "Video"]\n---\n'), t4);
 } catch (e) {
   check("執行過程沒有例外", false, e.stack ?? String(e));
 } finally {

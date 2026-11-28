@@ -6,7 +6,7 @@
  */
 import { content, parse, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
-import { removeFromSides, renameInSides, setSide } from "./sides";
+import { readSides, removeFromSides, renameInSides, setSide, setSides } from "./sides";
 import type { Side } from "./layout";
 
 /** 從根往下的子節點索引序列；[] 是根 */
@@ -21,7 +21,9 @@ export type EditOp =
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
   | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition;
       /** 落在第一層時要固定的那一側（pinned-sides）；不給就不動固定清單 */
-      side?: Side };
+      side?: Side;
+      /** 其他第一層節點目前的左右（以文字為鍵）：一併寫入，讓它們不因重新平衡而換邊（design 決策 7） */
+      freeze?: Record<string, Side> };
 
 /** 拖放的落點：插在目標之前、之後，或成為目標的最後一個子節點 */
 export type DropPosition = "before" | "after" | "inside";
@@ -55,7 +57,15 @@ export function applyEdit(text: string, op: EditOp): EditResult {
   if (op.type === "delete" && op.path.length === 1) t = removeFromSides(t, op.expect);
   if (op.type === "drop") {
     const firstLevel = r.focus?.length === 1;
-    if (firstLevel && op.side) t = setSide(t, op.expect, op.side);
+    if (firstLevel && op.side && op.freeze) {
+      // 依放下後的第一層順序整組寫入；沒在 freeze 裡、也不是被拖的節點，保留它原本的記錄
+      const old = readSides(t);
+      const sideOf = (x: string): Side | undefined =>
+        x === op.expect ? op.side : op.freeze![x] ?? (old.left.includes(x) ? "left" : old.right.includes(x) ? "right" : undefined);
+      const names = parse(t, "").root.children.map(c => c.text);
+      const uniq = [...new Set(names)];
+      t = setSides(t, { left: uniq.filter(x => sideOf(x) === "left"), right: uniq.filter(x => sideOf(x) === "right") });
+    } else if (firstLevel && op.side) t = setSide(t, op.expect, op.side);
     else if (!firstLevel && op.path.length === 1) t = removeFromSides(t, op.expect);
   }
   return { ...r, text: t };

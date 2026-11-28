@@ -478,7 +478,10 @@ export class MindmapView extends ItemView {
         side = origBoxes.get(t.node)?.side;
       }
       const op: Extract<EditOp, { type: "drop" }> | null = ok && t && tPath && srcPath
-        ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition, side }
+        ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition, side,
+            // 其他第一層節點凍結在目前畫面上的那一側（pinned-sides 決策 7）
+            freeze: side ? Object.fromEntries(root.children.filter(c => c !== hit && origBoxes.get(c)?.side)
+              .map(c => [c.text, origBoxes.get(c)!.side!])) : undefined }
         : null;
       const pv = op ? previewDrop(text, title, op) : null;
       current = { key, op: pv ? op : null };

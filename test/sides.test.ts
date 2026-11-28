@@ -56,3 +56,13 @@ describe("pinned-sides 1.1 frontmatter 的左右固定清單", () => {
     expect(setSide(t, "a", "left")).toBe('---\r\ntags: x\r\nmindmap-left: ["a"]\r\n---\r\n');
   });
 });
+
+import { setSides } from "../src/core/sides";
+
+describe("pinned-sides 5.1 整組寫入", () => {
+  it("依給定的清單整組寫入，保留其他欄位", () => {
+    const t = "---\ntags: x\n---\n# 動作\n# 作用\n# Video\n";
+    expect(setSides(t, { left: [], right: ["動作", "作用", "Video"] }))
+      .toBe('---\ntags: x\nmindmap-right: ["動作", "作用", "Video"]\n---\n# 動作\n# 作用\n# Video\n');
+  });
+});

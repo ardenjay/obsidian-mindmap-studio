@@ -103,6 +103,11 @@ function writeSides(text: string, next: Sides): string {
   return lines.join("");
 }
 
+/** 整組寫入兩側清單（只動這兩個欄位） */
+export function setSides(text: string, sides: Sides): string {
+  return writeSides(text, sides);
+}
+
 const without = (xs: string[], x: string) => xs.filter(s => s !== x);
 
 /** 把節點固定在某一側（並從另一側移除） */

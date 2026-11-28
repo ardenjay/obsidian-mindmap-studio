@@ -396,3 +396,19 @@ describe("pinned-sides 2.3 編輯時同步 frontmatter 的左右清單", () => {
     expect(ok(applyEdit(t, { type: "delete", path: [0], expect: "a" }))).toBe(md("- b"));
   });
 });
+
+describe("pinned-sides 5.1 拖放時凍結其他第一層節點", () => {
+  it("Video 拖到右側：其他節點目前的左右一併寫入（依筆記順序）", () => {
+    const t = md("# 動作", "# 作用", "# Video");
+    const r = applyEdit(t, { type: "drop", path: [2], expect: "Video", target: [1], targetExpect: "作用", position: "after",
+      side: "right", freeze: { 動作: "right", 作用: "right" } });
+    expect(ok(r)).toBe('---\nmindmap-right: ["動作", "作用", "Video"]\n---\n' + t);
+  });
+
+  it("凍結時，被拖的節點用新的一側（覆蓋它原本的記錄）", () => {
+    const t = md("- a", "- b");
+    const r = applyEdit(t, { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a", position: "before",
+      side: "left", freeze: { a: "right", b: "right" } });
+    expect(ok(r)).toBe('---\nmindmap-left: ["b"]\nmindmap-right: ["a"]\n---\n' + md("- b", "- a"));
+  });
+});
