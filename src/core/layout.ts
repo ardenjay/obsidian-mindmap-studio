@@ -30,6 +30,8 @@ export function layout(
   sizeOf: (n: MindNode) => { w: number; h: number },
   { hGap, vGap }: LayoutOptions,
   isCollapsed: (n: MindNode) => boolean = () => false,
+  /** 第一層節點的手動固定側（pinned-sides）；undefined＝自動 */
+  pinned: (n: MindNode) => Side | undefined = () => undefined,
 ): Map<MindNode, Box> {
   const pos = new Map<MindNode, Box>();
   const sizes = new Map<MindNode, { w: number; h: number }>();
@@ -80,8 +82,25 @@ export function layout(
 
   // 第一層分兩側，各自以根的中線垂直置中
   const kids = visibleChildren(root);
-  const k = balanceSplit(kids.map(c => heights.get(c)!), vGap);
-  const right = kids.slice(0, k), left = kids.slice(k);
+  const sideOf = new Map<MindNode, Side>();
+  const free = kids.filter(c => !pinned(c));
+  if (free.length === kids.length) {
+    const k = balanceSplit(kids.map(c => heights.get(c)!), vGap);
+    kids.forEach((c, i) => sideOf.set(c, i < k ? "right" : "left"));
+  } else {
+    // 有固定的：固定者先放好，未固定者取「前 k 個在右」，k 讓兩側總高度（含固定者）最接近；平手偏右
+    for (const c of kids) { const p = pinned(c); if (p) sideOf.set(c, p); }
+    const total = (cs: MindNode[]) => cs.reduce((a, c) => a + heights.get(c)!, 0) + vGap * Math.max(cs.length - 1, 0);
+    let bestK = 0, bestDiff = Infinity;
+    for (let k = 0; k <= free.length; k++) {
+      const r = kids.filter(c => sideOf.get(c) === "right" || free.indexOf(c) > -1 && free.indexOf(c) < k);
+      const l = kids.filter(c => !r.includes(c));
+      const diff = Math.abs(total(r) - total(l));
+      if (diff <= bestDiff) { bestK = k; bestDiff = diff; }
+    }
+    free.forEach((c, i) => sideOf.set(c, i < bestK ? "right" : "left"));
+  }
+  const right = kids.filter(c => sideOf.get(c) === "right"), left = kids.filter(c => sideOf.get(c) === "left");
   const cy = rs.h / 2;
   stack(right, rs.w + hGap, cy - blockOf(right) / 2, "right");
   stack(left, -hGap, cy - blockOf(left) / 2, "left");

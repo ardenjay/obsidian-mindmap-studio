@@ -366,3 +366,33 @@ describe("drag-reorder 邊界：拖進後面接著頂格內容的清單項目（
       .toBe(md("- a", "\t- b", "段落"));
   });
 });
+
+describe("pinned-sides 2.3 編輯時同步 frontmatter 的左右清單", () => {
+  it("drop 帶 side 且落在第一層：記錄到該側", () => {
+    const r = applyEdit(md("- a", "- b"), { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a", position: "before", side: "right" });
+    expect(ok(r)).toBe('---\nmindmap-right: ["b"]\n---\n' + md("- b", "- a"));
+    expect(r.ok && r.focus).toEqual([0]);
+  });
+
+  it("換邊：從原側移除", () => {
+    const t = '---\nmindmap-left: ["b"]\n---\n' + md("- a", "- b");
+    expect(ok(applyEdit(t, { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a", position: "after", side: "right" })))
+      .toBe('---\nmindmap-right: ["b"]\n---\n' + md("- a", "- b"));
+  });
+
+  it("固定過的第一層節點被拖進別的節點底下：移除記錄", () => {
+    const t = '---\nmindmap-left: ["b"]\n---\n' + md("- a", "- b");
+    expect(ok(applyEdit(t, { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a" }))).toBe(md("- a", "\t- b"));
+  });
+
+  it("第一層改字：清單跟著改；非第一層改字不動清單", () => {
+    const t = '---\nmindmap-left: ["a"]\n---\n' + md("- a", "  - x");
+    expect(ok(applyEdit(t, { type: "rename", path: [0], expect: "a", text: "A" }))).toBe('---\nmindmap-left: ["A"]\n---\n' + md("- A", "  - x"));
+    expect(ok(applyEdit(t, { type: "rename", path: [0, 0], expect: "x", text: "a" }))).toBe('---\nmindmap-left: ["a"]\n---\n' + md("- a", "  - a"));
+  });
+
+  it("刪除第一層節點：移除記錄", () => {
+    const t = '---\nmindmap-right: ["a"]\n---\n' + md("- a", "- b");
+    expect(ok(applyEdit(t, { type: "delete", path: [0], expect: "a" }))).toBe(md("- b"));
+  });
+});

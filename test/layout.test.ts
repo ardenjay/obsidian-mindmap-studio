@@ -128,3 +128,31 @@ describe("balanced-layout 1.1 左右自動平衡", () => {
     expect([pos.get(root)!.x, pos.get(root)!.y, pos.get(root)!.side]).toEqual([0, 0, "right"]);
   });
 });
+
+describe("pinned-sides 2.1 固定側", () => {
+  const leaf = { w: 60, h: 20 };
+  const run = (text: string, pins: Record<string, "left" | "right">) => {
+    const { root } = parse(text, "n");
+    const pos = layout(root, () => leaf, { hGap: 40, vGap: 10 }, () => false, n => pins[n.text]);
+    return root.children.map(c => `${c.text}:${pos.get(c)!.side}`);
+  };
+
+  it("沒有固定時結果與原本相同", () => {
+    expect(run("- a\n- b\n- c\n- d\n", {})).toEqual(["a:right", "b:right", "c:left", "d:left"]);
+  });
+
+  it("固定在右的節點留在右；其餘計入它的高度後平衡", () => {
+    expect(run("- a\n- b\n- c\n- d\n", { d: "right" })).toEqual(["a:right", "b:left", "c:left", "d:right"]);
+  });
+
+  it("固定在左的節點留在左", () => {
+    expect(run("- a\n- b\n", { a: "left" })).toEqual(["a:left", "b:right"]);
+  });
+
+  it("同一側內仍依筆記順序由上到下", () => {
+    const { root } = parse("- a\n- b\n- c\n- d\n", "n");
+    const pos = layout(root, () => leaf, { hGap: 40, vGap: 10 }, () => false, n => (n.text === "d" ? "right" : undefined));
+    const [a, , , d] = root.children;
+    expect(pos.get(a!)!.y).toBeLessThan(pos.get(d!)!.y);
+  });
+});

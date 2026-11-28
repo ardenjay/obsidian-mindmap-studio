@@ -6,6 +6,8 @@
  */
 import { content, parse, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
+import { removeFromSides, renameInSides, setSide } from "./sides";
+import type { Side } from "./layout";
 
 /** 從根往下的子節點索引序列；[] 是根 */
 export type Path = number[];
@@ -17,7 +19,9 @@ export type EditOp =
   | { type: "addSibling"; path: Path; expect: string; text: string }
   | { type: "delete"; path: Path; expect: string }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
-  | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition };
+  | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition;
+      /** 落在第一層時要固定的那一側（pinned-sides）；不給就不動固定清單 */
+      side?: Side };
 
 /** 拖放的落點：插在目標之前、之後，或成為目標的最後一個子節點 */
 export type DropPosition = "before" | "after" | "inside";
@@ -43,6 +47,21 @@ export function eolOf(line: string): string {
 const fail = (reason: "stale" | "invalid"): EditResult => ({ ok: false, reason });
 
 export function applyEdit(text: string, op: EditOp): EditResult {
+  const r = applyEditCore(text, op);
+  if (!r.ok || op.type === "noop") return r;
+  // 第一層節點的左右固定清單（frontmatter）跟著同步，與內容修改同一次寫入
+  let t = r.text;
+  if (op.type === "rename" && op.path.length === 1) t = renameInSides(t, op.expect, clean(op.text));
+  if (op.type === "delete" && op.path.length === 1) t = removeFromSides(t, op.expect);
+  if (op.type === "drop") {
+    const firstLevel = r.focus?.length === 1;
+    if (firstLevel && op.side) t = setSide(t, op.expect, op.side);
+    else if (!firstLevel && op.path.length === 1) t = removeFromSides(t, op.expect);
+  }
+  return { ...r, text: t };
+}
+
+function applyEditCore(text: string, op: EditOp): EditResult {
   if (op.type === "noop") return { ok: true, text, focus: null };
 
   const note = parse(text, "");
