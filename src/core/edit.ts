@@ -15,7 +15,9 @@ export type EditOp =
   | { type: "rename"; path: Path; expect: string; text: string }
   | { type: "addChild"; path: Path; expect: string; text: string }
   | { type: "addSibling"; path: Path; expect: string; text: string }
-  | { type: "delete"; path: Path; expect: string };
+  | { type: "delete"; path: Path; expect: string }
+  | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
+  | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string };
 
 export type EditResult =
   | { ok: true; text: string; focus: Path | null }
@@ -49,6 +51,15 @@ export function applyEdit(text: string, op: EditOp): EditResult {
     case "addChild":   return addChild(note, target, op.path, clean(op.text));
     case "addSibling": return addSibling(note, op.path, clean(op.text));
     case "delete":     return remove(note, target, op.path);
+    case "moveUp":     return swap(note, op.path, -1);
+    case "moveDown":   return swap(note, op.path, +1);
+    case "indent":     return target.kind === "heading" ? shiftHeading(note, target, +1) : indentList(note, op.path);
+    case "outdent":    return target.kind === "heading" ? shiftHeading(note, target, -1) : outdentList(note, op.path);
+    case "drop": {
+      const dest = nodeAt(note.root, op.target);
+      if (!dest || (dest.kind !== "root" && dest.text !== op.targetExpect)) return fail("stale");
+      return dropInto(note, op.path, op.target);
+    }
   }
 }
 
@@ -72,6 +83,18 @@ const isBlank = (line: string | undefined) => line !== undefined && content(line
 function trimBlankEnd(lines: string[], end: number, min: number): number {
   while (end > min && isBlank(lines[end - 1])) end--;
   return end;
+}
+
+/**
+ * 縮排的清單項目只能插在「清單還沒被頂格內容中斷」的地方：從 from 往後找第一個
+ * 頂格的非空行（段落、程式碼圍欄、表格），新行要插在它之前，否則會被當成清單外的內容。
+ */
+function beforeColumnZero(lines: string[], from: number, to: number): number {
+  for (let i = from; i < to; i++) {
+    const c = content(lines[i]!);
+    if (c.trim() !== "" && !/^[ \t]/.test(c)) return i;
+  }
+  return to;
 }
 
 /** 文件慣用的換行字元：第一個有換行的行，沒有就 \n */
@@ -104,7 +127,8 @@ function addChild(note: ParsedNote, parent: MindNode, path: Path, text: string):
 
   // 根底下已經有標題：新增同層標題，放在檔尾
   if (parent.kind === "root" && headingChildren(root).length) {
-    const level = headingChildren(root)[0]!.level;
+    // 用根底下最高的層級（數字最小）：用第一個的話，後面若有更高層的標題，新標題會被收進它底下
+    const level = Math.min(...headingChildren(root).map(h => h.level));
     return done(insertLines(lines, lines.length, ["#".repeat(level) + " " + text]), [...path, parent.children.length]);
   }
 
@@ -112,11 +136,11 @@ function addChild(note: ParsedNote, parent: MindNode, path: Path, text: string):
   if (last) {
     // 沿用最後一個清單子節點的寫法，插在它整個子樹之後
     line = listPrefix(last.indent, nextBullet(last.bullet), last.task !== null) + text;
-    at = trimBlankEnd(lines, last.end, last.line + 1);
+    at = trimBlankEnd(lines, last.indent ? beforeColumnZero(lines, last.line + 1, last.end) : last.end, last.line + 1);
   } else if (parent.kind === "list") {
     const bullet = /^\d/.test(parent.bullet) ? "1" + parent.bullet.slice(-1) : parent.bullet;
     line = listPrefix(parent.indent + indentUnit(root), bullet, false) + text;
-    at = trimBlankEnd(lines, parent.bodyEnd, parent.line + 1);
+    at = trimBlankEnd(lines, beforeColumnZero(lines, parent.line + 1, parent.bodyEnd), parent.line + 1);
   } else {
     // 標題或根，還沒有清單子節點：頂格清單，接在本身內文之後（子標題之前）
     line = listPrefix("", "-", false) + text;
@@ -128,7 +152,8 @@ function addChild(note: ParsedNote, parent: MindNode, path: Path, text: string):
 function addSibling(note: ParsedNote, path: Path, text: string): EditResult {
   if (!path.length) return fail("invalid");
   const n = nodeAt(note.root, path)!;
-  const at = trimBlankEnd(note.lines, n.end, n.line + 1);
+  const end = n.kind === "list" && n.indent ? beforeColumnZero(note.lines, n.line + 1, n.end) : n.end;
+  const at = trimBlankEnd(note.lines, end, n.line + 1);
   const line = n.kind === "heading"
     ? "#".repeat(n.level) + " " + text
     : listPrefix(n.indent, nextBullet(n.bullet), n.task !== null) + text;
@@ -140,12 +165,154 @@ function remove(note: ParsedNote, n: MindNode, path: Path): EditResult {
   if (n.kind === "root") return fail("invalid");
   const lines = note.lines.slice();
   lines.splice(n.bodyStart, n.end - n.bodyStart);
+  const text = finish(note.lines, lines, -2).text;
   const parentPath = path.slice(0, -1);
   const i = path[path.length - 1]!;
   const siblings = nodeAt(note.root, parentPath)!.children.length;
   // 刪掉後選取：前一個兄弟 → 原位置（後一個兄弟遞補）→ 父節點
   const focus = i > 0 ? [...parentPath, i - 1] : siblings > 1 ? path : parentPath;
-  return done(lines, focus);
+  return { ok: true, text, focus };
+}
+
+/** 節點在樹中的路徑（以節點所在行找） */
+export function pathOfLine(root: MindNode, line: number): Path | null {
+  const walk = (n: MindNode, path: Path): Path | null => {
+    if (n.line === line) return path;
+    for (let i = 0; i < n.children.length; i++) {
+      const r = walk(n.children[i]!, [...path, i]);
+      if (r) return r;
+    }
+    return null;
+  };
+  return walk(root, []);
+}
+
+/**
+ * 重新排列過行之後收尾：每一行都要有換行字元（搬到中間的原最後一行會缺），
+ * 再依「原文結尾有沒有換行」決定新的最後一行要不要帶。
+ */
+function finish(original: string[], rows: string[], focusLine: number): { ok: true; text: string; focus: Path | null } {
+  const eol = docEol(original);
+  const endedWithNewline = original.length === 0 || eolOf(original[original.length - 1]!) !== "";
+  const out = rows.map(r => (eolOf(r) ? r : r + eol));
+  // 新的最後一行若是空行，拿掉換行等於把這行刪掉——那種情況寧可讓檔尾多一個換行
+  const last = out.length ? content(out[out.length - 1]!) : "";
+  if (!endedWithNewline && out.length && last !== "") out[out.length - 1] = last;
+  const text = out.join("");
+  return { ok: true, text, focus: pathOfLine(parse(text, "").root, focusLine) };
+}
+
+const block = (lines: string[], n: MindNode) => lines.slice(n.bodyStart, n.end);
+
+/** 把一段行的縮排前綴 from 換成 to；空行與沒有該前綴的行不動 */
+function reindent(rows: string[], from: string, to: string): string[] {
+  return rows.map(r => (content(r).trim() !== "" && r.startsWith(from) ? to + r.slice(from.length) : r));
+}
+
+function swap(note: ParsedNote, path: Path, dir: -1 | 1): EditResult {
+  if (!path.length) return fail("invalid");
+  const parent = nodeAt(note.root, path.slice(0, -1))!;
+  const i = path[path.length - 1]!;
+  const n = parent.children[i]!;
+  const other = parent.children[i + dir];
+  if (!other || other.kind !== n.kind) return fail("invalid");
+  const [first, second] = dir < 0 ? [n, other] : [other, n];          // 交換後的先後
+  const { lines } = note;
+  const start = Math.min(n.bodyStart, other.bodyStart);
+  const end = Math.max(n.end, other.end);
+  const rows = [...lines.slice(0, start), ...block(lines, first), ...block(lines, second), ...lines.slice(end)];
+  const focusLine = dir < 0 ? start : start + (other.end - other.bodyStart);
+  return finish(lines, rows, focusLine);
+}
+
+function shiftHeading(note: ParsedNote, n: MindNode, delta: 1 | -1): EditResult {
+  const heads = headingsIn(n);
+  if (heads.some(h => h.level + delta < 1 || h.level + delta > 6)) return fail("invalid");
+  const rows = note.lines.slice();
+  for (const h of heads) rows[h.line] = rows[h.line]!.replace(/^( {0,3})#{1,6}/, (_, sp: string) => sp + "#".repeat(h.level + delta));
+  return finish(note.lines, rows, n.line);
+}
+
+/** 某個清單節點的子清單該用的縮排 */
+function childIndent(root: MindNode, p: MindNode): string {
+  const first = listChildren(p)[0];
+  return first ? first.indent : p.indent + indentUnit(root);
+}
+
+function indentList(note: ParsedNote, path: Path): EditResult {
+  const parent = nodeAt(note.root, path.slice(0, -1))!;
+  const i = path[path.length - 1]!;
+  const n = parent.children[i]!;
+  const prev = parent.children[i - 1];
+  if (!prev || prev.kind !== "list") return fail("invalid");
+  const { lines } = note;
+  const rows = [...lines.slice(0, n.bodyStart), ...reindent(block(lines, n), n.indent, childIndent(note.root, prev)), ...lines.slice(n.end)];
+  return finish(lines, rows, n.line);
+}
+
+function outdentList(note: ParsedNote, path: Path): EditResult {
+  const parent = nodeAt(note.root, path.slice(0, -1))!;
+  if (parent.kind !== "list") return fail("invalid");
+  const n = nodeAt(note.root, path)!;
+  const { lines } = note;
+  const moved = reindent(block(lines, n), n.indent, parent.indent);
+  const rest = [...lines.slice(0, n.bodyStart), ...lines.slice(n.end)];
+  const at = parent.end - moved.length;                                // 父節點子樹結尾（移除後的位置）
+  rest.splice(at, 0, ...moved);
+  return finish(lines, rest, at);
+}
+
+const headingsIn = (n: MindNode): MindNode[] => {
+  const out: MindNode[] = [];
+  const walk = (x: MindNode) => { if (x.kind === "heading") out.push(x); x.children.forEach(walk); };
+  walk(n);
+  return out;
+};
+
+/** 拖到 target 時標題要變成的層級差；不允許時回 null */
+function dropAllowed(note: ParsedNote, path: Path, target: Path): { n: MindNode; t: MindNode; delta: number } | null {
+  if (!path.length) return null;
+  const n = nodeAt(note.root, path), t = nodeAt(note.root, target);
+  if (!n || !t) return null;
+  if (target.length >= path.length && path.every((x, i) => target[i] === x)) return null;   // 自己或子孫
+  if (n.kind === "heading" && t.kind === "list") return null;                              // 標題不進清單
+  if (n.kind !== "heading") return { n, t, delta: 0 };
+  const delta = (t.kind === "root" ? 1 : t.level + 1) - n.level;
+  if (headingsIn(n).some(h => h.level + delta < 1 || h.level + delta > 6)) return null;
+  return { n, t, delta };
+}
+
+/** 給畫面用：拖曳中判斷能不能放 */
+export function canDrop(text: string, path: Path, target: Path): boolean {
+  return dropAllowed(parse(text, ""), path, target) !== null;
+}
+
+function dropInto(note: ParsedNote, path: Path, target: Path): EditResult {
+  const ok = dropAllowed(note, path, target);
+  if (!ok) return fail("invalid");
+  const { n, t, delta } = ok;
+  const { lines, root } = note;
+
+  let moved = block(lines, n);
+  let at: number;
+  if (n.kind === "heading") {
+    for (const h of headingsIn(n)) {
+      const k = h.line - n.bodyStart;
+      moved[k] = moved[k]!.replace(/^( {0,3})#{1,6}/, (_, sp: string) => sp + "#".repeat(h.level + delta));
+    }
+    at = t.kind === "root" ? lines.length : t.end;
+  } else {
+    moved = reindent(moved, n.indent, t.kind === "list" ? childIndent(root, t) : "");
+    const lastList = listChildren(t).filter(c => c !== n).pop();
+    if (t.kind === "list") at = trimBlankEnd(lines, t.end, t.line + 1);
+    else if (lastList) at = trimBlankEnd(lines, lastList.end, lastList.line + 1);
+    else at = trimBlankEnd(lines, t.bodyEnd, t.kind === "root" ? 0 : t.line + 1);
+  }
+
+  const rows = [...lines.slice(0, n.bodyStart), ...lines.slice(n.end)];
+  if (at > n.bodyStart) at -= n.end - n.bodyStart;
+  rows.splice(at, 0, ...moved);
+  return finish(lines, rows, at);
 }
 
 const done = (lines: string[], focus: Path | null): EditResult => ({ ok: true, text: lines.join(""), focus });

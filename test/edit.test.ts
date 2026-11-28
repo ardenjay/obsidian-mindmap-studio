@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit, type EditResult } from "../src/core/edit";
+import { applyEdit, canDrop, type EditResult } from "../src/core/edit";
 
 const md = (...lines: string[]) => lines.join("\n") + "\n";
 
@@ -107,6 +107,11 @@ describe("3.5 新增節點：沿用寫法與插入位置", () => {
       .toBe(md("# A", "- a", "# 新"));
   });
 
+  it("根的子節點：頂層標題層級不一時用最高層，才不會被收進最後一個標題底下（性質測試 seed 295）", () => {
+    expect(ok(applyEdit(md("### A", "# B"), { type: "addChild", path: [], expect: "", text: "新" })))
+      .toBe(md("### A", "# B", "# 新"));
+  });
+
   it("根的子節點：沒有標題 → 頂層清單項目", () => {
     expect(ok(applyEdit(md("- a", "  - b"), { type: "addChild", path: [], expect: "", text: "新" })))
       .toBe(md("- a", "  - b", "- 新"));
@@ -150,5 +155,128 @@ describe("3.7 刪除節點連同子樹與歸屬內容", () => {
 
   it("根不能刪", () => {
     expect(applyEdit(md("- a"), { type: "delete", path: [], expect: "" }).ok).toBe(false);
+  });
+});
+
+describe("3.9 移動、升級、降級", () => {
+  it("Alt+↑：與前一個兄弟交換，子樹與段落一起走", () => {
+    const t = md("- a", "  - a1", "- b", "  說明", "- c");
+    expect(ok(applyEdit(t, { type: "moveUp", path: [1], expect: "b" })))
+      .toBe(md("- b", "  說明", "- a", "  - a1", "- c"));
+  });
+
+  it("Alt+↓：與後一個兄弟交換；最後一行沒換行也不會黏在一起", () => {
+    expect(ok(applyEdit("- a\n- b", { type: "moveDown", path: [0], expect: "a" }))).toBe("- b\n- a");
+  });
+
+  it("標題與同層標題交換", () => {
+    const t = md("# A", "a 內文", "# B", "b 內文");
+    expect(ok(applyEdit(t, { type: "moveUp", path: [1], expect: "B" }))).toBe(md("# B", "b 內文", "# A", "a 內文"));
+  });
+
+  it("沒有對應兄弟、或兄弟種類不同（標題 vs 清單）時不動", () => {
+    expect(applyEdit(md("- a", "- b"), { type: "moveUp", path: [0], expect: "a" }).ok).toBe(false);
+    expect(applyEdit(md("- a", "- b"), { type: "moveDown", path: [1], expect: "b" }).ok).toBe(false);
+    expect(applyEdit(md("# A", "- a", "## B"), { type: "moveUp", path: [0, 1], expect: "B" }).ok).toBe(false);
+  });
+
+  it("Alt+→ 清單降級：成為前一個兄弟的最後一個子節點，子樹跟著縮排", () => {
+    const t = md("- a", "  - a1", "- b", "  - b1", "- c");
+    const r = applyEdit(t, { type: "indent", path: [1], expect: "b" });
+    expect(ok(r)).toBe(md("- a", "  - a1", "  - b", "    - b1", "- c"));
+    expect(r.ok && r.focus).toEqual([0, 1]);
+  });
+
+  it("Alt+→ 沒有前一個兄弟時不動", () => {
+    expect(applyEdit(md("- a"), { type: "indent", path: [0], expect: "a" }).ok).toBe(false);
+  });
+
+  it("Alt+← 清單升級：移到父節點子樹之後，成為父節點的下一個兄弟", () => {
+    const t = md("- a", "  - a1", "    - a1x", "  - a2", "- b");
+    const r = applyEdit(t, { type: "outdent", path: [0, 0], expect: "a1" });
+    expect(ok(r)).toBe(md("- a", "  - a2", "- a1", "  - a1x", "- b"));
+    expect(r.ok && r.focus).toEqual([1]);
+  });
+
+  it("Alt+← 父節點不是清單時不動", () => {
+    expect(applyEdit(md("# A", "- a"), { type: "outdent", path: [0, 0], expect: "a" }).ok).toBe(false);
+  });
+
+  it("標題降級／升級：連同子標題一起調整層級", () => {
+    const t = md("# A", "## B", "### C", "- x");
+    expect(ok(applyEdit(t, { type: "indent", path: [0, 0], expect: "B" }))).toBe(md("# A", "### B", "#### C", "- x"));
+    expect(ok(applyEdit(t, { type: "outdent", path: [0, 0], expect: "B" }))).toBe(md("# A", "# B", "## C", "- x"));
+  });
+
+  it("標題升降級碰到 H1／H6 邊界時不動", () => {
+    expect(applyEdit(md("# A"), { type: "outdent", path: [0], expect: "A" }).ok).toBe(false);
+    expect(applyEdit(md("##### A", "###### B"), { type: "indent", path: [0], expect: "A" }).ok).toBe(false);
+  });
+});
+
+describe("3.11 拖放：成為目標的最後一個子節點", () => {
+  const drop = (t: string, path: number[], expectText: string, target: number[], targetText: string) =>
+    applyEdit(t, { type: "drop", path, expect: expectText, target, targetExpect: targetText });
+
+  it("清單 → 清單：調整縮排，接在目標子樹最後", () => {
+    const t = md("- a", "  - a1", "- b", "  - b1");
+    const r = drop(t, [1], "b", [0], "a");
+    expect(ok(r)).toBe(md("- a", "  - a1", "  - b", "    - b1"));
+    expect(r.ok && r.focus).toEqual([0, 1]);
+  });
+
+  it("清單往前拖（目標在後面）也對", () => {
+    const t = md("- a", "  - a1", "- b");
+    expect(ok(drop(t, [0, 0], "a1", [1], "b"))).toBe(md("- a", "- b", "  - a1"));
+  });
+
+  it("清單 → 標題：成為該標題下的頂格清單項目", () => {
+    const t = md("# A", "- a1", "  - x", "# B", "- b1");
+    expect(ok(drop(t, [0, 0, 0], "x", [1], "B"))).toBe(md("# A", "- a1", "# B", "- b1", "- x"));
+  });
+
+  it("標題 → 標題：層級變成目標＋1，子標題跟著調整", () => {
+    const t = md("# A", "# B", "## B1");
+    expect(ok(drop(t, [1], "B", [0], "A"))).toBe(md("# A", "## B", "### B1"));
+  });
+
+  it("不允許：拖到自己或自己的子孫、標題拖進清單", () => {
+    const t = md("# A", "- a", "  - b");
+    expect(canDrop(t, [0, 0], [0, 0])).toBe(false);
+    expect(canDrop(t, [0, 0], [0, 0, 0])).toBe(false);
+    expect(canDrop(t, [0], [0, 0])).toBe(false);
+    expect(canDrop(t, [0, 0, 0], [0])).toBe(true);
+    expect(drop(t, [0], "A", [0, 0], "a").ok).toBe(false);
+  });
+
+  it("標題拖成子標題會超過 H6 時不允許", () => {
+    const t = md("###### A", "##### B");
+    expect(drop(t, [1], "B", [0], "A").ok).toBe(false);
+  });
+
+  it("目標文字對不上時回報 stale", () => {
+    const r = drop(md("- a", "- b"), [1], "b", [0], "不是a");
+    expect(!r.ok && r.reason).toBe("stale");
+  });
+});
+
+describe("3.13 以節點路徑＋文字找回節點", () => {
+  it("節點在這之間被刪掉 → stale，不寫", () => {
+    const r = applyEdit(md("- a"), { type: "rename", path: [1], expect: "b", text: "x" });
+    expect(!r.ok && r.reason).toBe("stale");
+  });
+
+  it("同一個位置的文字已經不同 → stale，不改到別的節點", () => {
+    const r = applyEdit(md("- 別人改過", "- b"), { type: "delete", path: [0], expect: "a" });
+    expect(!r.ok && r.reason).toBe("stale");
+  });
+
+  it("前面插入了節點，路徑錯位 → stale", () => {
+    const r = applyEdit(md("- 新插入", "- a"), { type: "rename", path: [0], expect: "a", text: "x" });
+    expect(!r.ok && r.reason).toBe("stale");
+  });
+
+  it("根的文字（檔名）不參與比對", () => {
+    expect(applyEdit(md("- a"), { type: "addChild", path: [], expect: "任何", text: "x" }).ok).toBe(true);
   });
 });
