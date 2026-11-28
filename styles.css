@@ -34,11 +34,11 @@
 .mindmap-studio-node rect { stroke: none; transition: stroke .1s; }
 .mindmap-studio-node text { font-family: var(--font-interface); }
 .mindmap-studio-node.is-root-tier rect { fill: var(--mm-root-bg); }
-.mindmap-studio-node.is-root-tier text { fill: var(--mm-root-text); font-size: 18px; font-weight: 600; }
+.mindmap-studio-node.is-root-tier text { fill: var(--mm-root-text); font-size: calc(18px * var(--mm-scale, 1)); font-weight: 600; }
 .mindmap-studio-node.is-d1 rect { fill: var(--mm-d1-bg); }
-.mindmap-studio-node.is-d1 text { fill: var(--mm-d1-text); font-size: 14.5px; font-weight: 600; }
+.mindmap-studio-node.is-d1 text { fill: var(--mm-d1-text); font-size: calc(14.5px * var(--mm-scale, 1)); font-weight: 600; }
 .mindmap-studio-node.is-deep rect { fill: var(--mm-deep-bg); }
-.mindmap-studio-node.is-deep text { fill: var(--mm-deep-text); font-size: 13.5px; font-weight: 400; }
+.mindmap-studio-node.is-deep text { fill: var(--mm-deep-text); font-size: calc(13.5px * var(--mm-scale, 1)); font-weight: 400; }
 .mindmap-studio-node.is-done text { fill: var(--mm-muted); text-decoration: line-through; }
 .mindmap-studio-node:hover rect { filter: brightness(0.97); }
 
@@ -64,3 +64,23 @@
   font-size: 14px; border: 2px solid var(--mm-select); border-radius: 5px;
   background: var(--background-primary); color: var(--text-normal);
 }
+
+/* ── 主題（settings）────────────────────────────────────────────────────────
+   商務深藍是上面的預設；以下兩組只覆寫變數或分支顏色。 */
+.mindmap-studio.mm-theme-accent {
+  --mm-root-bg: var(--interactive-accent); --mm-root-text: var(--text-on-accent);
+  --mm-edge-d1: var(--interactive-accent);
+  --mm-d1-bg: var(--background-secondary-alt); --mm-d1-text: var(--text-normal);
+  --mm-deep-bg: var(--background-secondary); --mm-deep-text: var(--text-normal);
+  --mm-bg: var(--background-primary);
+}
+/* 彩色分支：每個第一層分支一種顏色（卡片與連線），深層卡片保持中性 */
+.mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 text { fill: #fff; }
+.mindmap-studio.mm-theme-colorful .mm-branch-0 { --mm-branch: #4f7cff; }
+.mindmap-studio.mm-theme-colorful .mm-branch-1 { --mm-branch: #00a77a; }
+.mindmap-studio.mm-theme-colorful .mm-branch-2 { --mm-branch: #f08c2e; }
+.mindmap-studio.mm-theme-colorful .mm-branch-3 { --mm-branch: #9b6cf0; }
+.mindmap-studio.mm-theme-colorful .mm-branch-4 { --mm-branch: #e5484d; }
+.mindmap-studio.mm-theme-colorful .mm-branch-5 { --mm-branch: #0ea5e9; }
+.mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 rect { fill: var(--mm-branch); }
+.mindmap-studio.mm-theme-colorful .mindmap-studio-edge[class*="mm-branch-"] { stroke: var(--mm-branch); }

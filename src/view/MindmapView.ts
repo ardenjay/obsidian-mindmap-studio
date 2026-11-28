@@ -13,24 +13,17 @@ import { keyToAction, navigate, type Action } from "../core/keymap";
 import { layout, type Box } from "../core/layout";
 import { parse, type MindNode } from "../core/parse";
 import { previewDrop, withPlaceholder } from "../core/preview";
+import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
 import { carryOver, keyOf, pathOf } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-studio-view";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const H_GAP = 40, V_GAP = 10;
-
 /**
- * 依層級的字級與留白（pro-style）。這裡的字級必須與 styles.css 一致——
- * 量字寬用這組數字，畫出來用 CSS；兩邊不同的話卡片會比字窄或寬（e2e 有檢查）。
+ * 字級、留白、間距由設定算出（core/appearance）。量字寬用 tiersFor 的數字，畫出來用 CSS 乘 --mm-scale；
+ * 兩邊不同的話卡片會比字窄或寬（e2e 有檢查）。
  */
-type Tier = "root" | "d1" | "deep";
-const TIERS: Record<Tier, { size: number; weight: number; padX: number; h: number; rx: number }> = {
-  root: { size: 18, weight: 600, padX: 18, h: 42, rx: 6 },
-  d1:   { size: 14.5, weight: 600, padX: 12, h: 32, rx: 5 },
-  deep: { size: 13.5, weight: 400, padX: 10, h: 28, rx: 5 },
-};
 const DRAG_THRESHOLD = 4;
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
@@ -57,8 +50,30 @@ export class MindmapView extends ItemView {
   private input: HTMLInputElement | null = null;
   private measureCtx = document.createElement("canvas").getContext("2d")!;
 
-  constructor(leaf: WorkspaceLeaf) {
+  private settings: Settings = DEFAULT_SETTINGS;
+  private tiers = tiersFor("medium");
+  private gaps = gapsFor("normal");
+
+  constructor(leaf: WorkspaceLeaf, private readonly getSettings: () => Settings = () => DEFAULT_SETTINGS) {
     super(leaf);
+    this.loadSettings();
+  }
+
+  private loadSettings(): void {
+    this.settings = this.getSettings();
+    this.tiers = tiersFor(this.settings.fontSize);
+    this.gaps = gapsFor(this.settings.spacing);
+    const el = this.contentEl;
+    el.removeClass("mm-theme-business", "mm-theme-accent", "mm-theme-colorful");
+    el.addClass(`mm-theme-${this.settings.theme}`);
+    el.style.setProperty("--mm-scale", String(fontScale(this.settings.fontSize)));
+  }
+
+  /** 設定變更時由外掛呼叫：重新套用並重畫（重新置中／縮放） */
+  applySettings(): void {
+    this.loadSettings();
+    this.centered = false;
+    this.render();
   }
 
   getViewType(): string { return VIEW_TYPE; }
@@ -82,6 +97,7 @@ export class MindmapView extends ItemView {
     const el = this.contentEl;
     el.empty();
     el.addClass("mindmap-studio");
+    this.loadSettings();
     el.tabIndex = 0;
     this.svg = document.createElementNS(SVG_NS, "svg");
     this.svg.addClass("mindmap-studio-svg");
@@ -139,6 +155,8 @@ export class MindmapView extends ItemView {
 
   /** 預覽樹裡的佔位節點（原位置的橙色小標記） */
   private placeholder: MindNode | null = null;
+  /** 每個節點屬於第幾個第一層分支（彩色分支主題） */
+  private branch = new Map<MindNode, number>();
   /** 目前畫的這棵樹每個節點的層級（根 0、第一層 1）；每次 draw 重算 */
   private depth = new Map<MindNode, number>();
 
@@ -149,7 +167,7 @@ export class MindmapView extends ItemView {
 
   private measure(n: MindNode): { w: number; h: number } {
     if (n === this.placeholder) return PLACEHOLDER;
-    const t = TIERS[this.tierOf(n)];
+    const t = this.tiers[this.tierOf(n)];
     this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
     return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + t.padX * 2, h: t.h };
   }
@@ -169,17 +187,32 @@ export class MindmapView extends ItemView {
     this.depth = new Map();
     const walk = (n: MindNode, d: number) => { this.depth.set(n, d); n.children.forEach(c => walk(c, d + 1)); };
     walk(root, 0);
-    const pinned = (n: MindNode) =>
-      sides.left.includes(n.text) ? "left" as const : sides.right.includes(n.text) ? "right" as const : undefined;
-    const boxes = layout(root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, isCollapsed, pinned);
+    // 只往右：所有第一層都放右邊，不讀 frontmatter 的固定（settings 決策 4）
+    const rightOnly = this.settings.direction === "right";
+    const pinned = (n: MindNode) => rightOnly ? "right" as const
+      : sides.left.includes(n.text) ? "left" as const : sides.right.includes(n.text) ? "right" as const : undefined;
+    const boxes = layout(root, n => this.measure(n), this.gaps, isCollapsed, pinned);
+    // 彩色分支主題用：每個節點屬於第幾個第一層分支
+    const branch = new Map<MindNode, number>();
+    root.children.forEach((c, i) => { const walkB = (x: MindNode) => { branch.set(x, i % 6); x.children.forEach(walkB); }; walkB(c); });
+    this.branch = branch;
 
     if (!this.centered) {
-      // 整張圖水平置中、根節點垂直置中（balanced-layout 決策 5）：兩側都有節點時約等於根在正中央；
-      // 只有右側時也不會把右半邊推出畫面
       const rb = boxes.get(root)!;
       const all = [...boxes.values()];
-      const minX = Math.min(...all.map(b => b.x)), maxX = Math.max(...all.map(b => b.x + b.w));
-      this.pan = { x: (this.contentEl.clientWidth || 800) / 2 - (minX + maxX) / 2, y: (this.contentEl.clientHeight || 400) / 2 - rb.h / 2 };
+      const bbox = { minX: Math.min(...all.map(b => b.x)), maxX: Math.max(...all.map(b => b.x + b.w)),
+                     minY: Math.min(...all.map(b => b.y)), maxY: Math.max(...all.map(b => b.y + b.h)) };
+      const view = { w: this.contentEl.clientWidth || 800, h: this.contentEl.clientHeight || 400 };
+      if (this.settings.fitOnOpen) {
+        // 開啟時自動縮放：整張圖放進視窗、置中（不放大，下限 0.3）
+        const f = fitTransform(bbox, view);
+        this.zoom = f.zoom;
+        this.pan = { x: f.x, y: f.y };
+      } else {
+        // 整張圖水平置中、根節點垂直置中（balanced-layout 決策 5）
+        this.zoom = 1;
+        this.pan = { x: view.w / 2 - (bbox.minX + bbox.maxX) / 2, y: view.h / 2 - rb.h / 2 };
+      }
       this.centered = true;
     }
     this.applyTransform();
@@ -202,6 +235,7 @@ export class MindmapView extends ItemView {
           path.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
           path.addClass("mindmap-studio-edge");
           if (this.depth.get(c) === 1) path.addClass("is-d1");
+          if (this.branch.has(c)) path.addClass(`mm-branch-${this.branch.get(c)}`);
           if (marks.preview?.has(c)) path.addClass("is-preview");
           edges.appendChild(path);
         }
@@ -225,8 +259,9 @@ export class MindmapView extends ItemView {
 
   private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
     const g = document.createElementNS(SVG_NS, "g");
-    const tier = this.tierOf(n), t = TIERS[tier];
+    const tier = this.tierOf(n), t = this.tiers[tier];
     g.addClass("mindmap-studio-node", `is-${n.kind}`, `is-${tier === "root" ? "root-tier" : tier}`);
+    if (this.branch.has(n)) g.addClass(`mm-branch-${this.branch.get(n)}`);
     if (n.task === "done") g.addClass("is-done");
     if (n === this.selected) g.addClass("is-selected");
     g.setAttribute("transform", `translate(${b.x},${b.y})`);
@@ -463,7 +498,7 @@ export class MindmapView extends ItemView {
       const p = toLayout(ev.clientX, ev.clientY);
       const t = findSlot(root, origBoxes, p, {
         excluded: n => excluded.has(n), isCollapsed: n => this.collapsed.has(n),
-        dragKind: hit!.kind === "heading" ? "heading" : "list", maxReach: H_GAP * 3,
+        dragKind: hit!.kind === "heading" ? "heading" : "list", maxReach: this.gaps.hGap * 3,
       });
       const tPath = t ? pathOf(root, t.node) : null;
       const key = t && tPath ? `${tPath.join(".")}|${t.position}` : "";
@@ -471,7 +506,8 @@ export class MindmapView extends ItemView {
       const ok = !!(t && tPath && srcPath && dropCheck(root, srcPath, tPath, t.position));
       // 會成為第一層節點時記下要固定的那一側（pinned-sides 決策 5）
       let side: "left" | "right" | undefined;
-      if (t && t.node === root && t.position === "inside") {
+      if (this.settings.direction === "right") side = undefined;           // 只往右：不記左右
+      else if (t && t.node === root && t.position === "inside") {
         const rb = origBoxes.get(root)!;
         side = p.x < rb.x + rb.w / 2 ? "left" : "right";
       } else if (t && t.position !== "inside" && root.children.includes(t.node)) {

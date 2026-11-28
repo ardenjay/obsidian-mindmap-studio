@@ -211,7 +211,8 @@ try {
   const rectOf = async text => node(text).locator("rect").boundingBox();
   const dragTo = async (from, to, edge, { release = true } = {}) => {
     const a = await rectOf(from), b = await rectOf(to);
-    const ty = edge === "top" ? b.y + 3 : edge === "bottom" ? b.y + b.height - 3 : b.y + b.height / 2;
+    // 以節點高度的比例指上緣／下緣：縮小顯示時固定 3px 會落進中間區段
+    const ty = edge === "top" ? b.y + b.height * 0.12 : edge === "bottom" ? b.y + b.height * 0.88 : b.y + b.height / 2;
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
     await page.mouse.down();
     await page.mouse.move(a.x + a.width / 2 + 15, a.y + a.height / 2 + 5, { steps: 4 });
@@ -466,6 +467,79 @@ try {
   check("freeze：Video 拖到右邊後，三個第一層節點都在右邊", sidesNow.every(Boolean), JSON.stringify(sidesNow));
   const t4 = await read4();
   check("freeze：frontmatter 三個都記在右側、其他欄位不變", t4.startsWith('---\ntags: x\nmindmap-right: ["動作", "作用", "Video"]\n---\n'), t4);
+
+  // ── settings：設定頁與即時套用 ─────────────────────────────────────────────
+  const plugin = "window.app.plugins.plugins['mindmap-studio']";
+  await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("mindmap-studio"); });
+  await sleep(500);
+  // Obsidian 1.15 的設定頁不一定是 .modal：直接從我們設定頁自己的容器讀
+  const names = await page.evaluate(() => [...window.app.setting.activeTab.containerEl.querySelectorAll(".setting-item-name")].map(e => e.textContent));
+  check("settings：設定頁有六個選項", ["展開方向", "開啟位置", "開啟時自動縮放", "主題", "字級", "節點間距"].every(n => names.includes(n)), JSON.stringify(names));
+  const pick = async (name, value) => {
+    const ok = await page.evaluate(([name, value]) => {
+      const item = [...window.app.setting.activeTab.containerEl.querySelectorAll(".setting-item")]
+        .find(i => i.querySelector(".setting-item-name")?.textContent === name);
+      const sel = item?.querySelector("select");
+      if (!sel) return false;
+      sel.value = value;
+      sel.dispatchEvent(new Event("change"));
+      return true;
+    }, [name, value]);
+    if (!ok) throw new Error(`設定頁找不到「${name}」的下拉選單`);
+    await sleep(400);
+  };
+  // 只往右
+  await pick("展開方向", "right");
+  await page.evaluate(() => window.app.setting.close());
+  await sleep(500);
+  const r5 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  const allRight = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r5.x + r5.width));
+  check("settings：改成只往右，已開的圖立即全部在右", allRight.every(Boolean), JSON.stringify(allRight));
+  const before5 = (await read4()).split("---\n")[1];
+  await dragTo("Video", "動作", "top");
+  const after5 = await read4();
+  check("settings：只往右時拖曳不改 frontmatter 的左右清單", after5.split("---\n")[1] === before5 && after5.includes("# Video\n") , after5.slice(0, 120));
+  // 彩色分支＋字級大
+  await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("mindmap-studio"); });
+  await sleep(400);
+  await pick("主題", "colorful");
+  await pick("字級", "large");
+  await page.evaluate(() => window.app.setting.close());
+  await sleep(500);
+  const colors = await page.evaluate(() => [...document.querySelectorAll(".mindmap-studio-node.is-d1 rect")].map(r => getComputedStyle(r).fill));
+  check("settings：彩色分支——第一層分支各自不同色", colors.length === 3 && new Set(colors).size === 3, JSON.stringify(colors));
+  const fitsLarge = await page.evaluate(() => [...document.querySelectorAll(".mindmap-studio-node")].every(g => {
+    const t = g.querySelector("text").getBoundingClientRect(), r = g.querySelector("rect").getBoundingClientRect();
+    return t.left >= r.left - 0.5 && t.right <= r.right + 0.5;
+  }));
+  const rootSize = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".mindmap-studio-node.is-root text")).fontSize));
+  check("settings：字級大——文字變大且仍在卡片內", fitsLarge && rootSize > 19, `root ${rootSize}px`);
+  await page.screenshot({ path: join(SHOTS, "7-settings.png") });
+  // 開啟時自動縮放：圖比窄窗格寬 → 縮小到放得下
+  const fit = await page.evaluate(() => {
+    const svg = document.querySelector(".mindmap-studio-svg").getBoundingClientRect();
+    const rs = [...document.querySelectorAll(".mindmap-studio-node rect")].map(r => r.getBoundingClientRect());
+    const g = document.querySelector(".mindmap-studio-svg > g").getAttribute("transform");
+    return { inside: rs.every(r => r.left >= svg.left - 1 && r.right <= svg.right + 1 && r.top >= svg.top - 1 && r.bottom <= svg.bottom + 1), g };
+  });
+  check("settings：開啟時自動縮放——整張圖都在視窗內", fit.inside && /scale\(0\./.test(fit.g), JSON.stringify(fit));
+  // 新分頁開啟
+  await page.evaluate(async p => {
+    window.app.plugins.plugins["mindmap-studio"].prefs.openIn = "tab";
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0];
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE4);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE4);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await sleep(800);
+  const sameGroup = await page.evaluate(() => {
+    const md = window.app.workspace.getLeavesOfType("markdown")[0], mm = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    return !!mm && md.parent === mm.parent;
+  });
+  check("settings：開啟位置＝新分頁（與筆記在同一組分頁，不是分割）", sameGroup);
+  // 還原預設，避免影響之後重跑
+  await page.evaluate(async () => { const pl = window.app.plugins.plugins["mindmap-studio"]; Object.assign(pl.prefs, { direction: "balanced", openIn: "split", theme: "business", fontSize: "medium" }); await pl.saveData(pl.prefs); });
 } catch (e) {
   check("執行過程沒有例外", false, e.stack ?? String(e));
 } finally {
