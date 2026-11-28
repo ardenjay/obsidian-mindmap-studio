@@ -474,7 +474,7 @@ try {
   await sleep(500);
   // Obsidian 1.15 的設定頁不一定是 .modal：直接從我們設定頁自己的容器讀
   const names = await page.evaluate(() => [...window.app.setting.activeTab.containerEl.querySelectorAll(".setting-item-name")].map(e => e.textContent));
-  check("settings：設定頁有六個選項", ["展開方向", "開啟位置", "開啟時自動縮放", "主題", "字級", "節點間距"].every(n => names.includes(n)), JSON.stringify(names));
+  check("settings：設定頁有六個選項（英文）", ["Layout", "Open in", "Fit on open", "Theme", "Font size", "Spacing"].every(n => names.includes(n)), JSON.stringify(names));
   const pick = async (name, value) => {
     const ok = await page.evaluate(([name, value]) => {
       const item = [...window.app.setting.activeTab.containerEl.querySelectorAll(".setting-item")]
@@ -489,7 +489,7 @@ try {
     await sleep(400);
   };
   // 只往右
-  await pick("展開方向", "right");
+  await pick("Layout", "right");
   await page.evaluate(() => window.app.setting.close());
   await sleep(500);
   const r5 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
@@ -502,8 +502,8 @@ try {
   // 彩色分支＋字級大
   await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("mindmap-studio"); });
   await sleep(400);
-  await pick("主題", "colorful");
-  await pick("字級", "large");
+  await pick("Theme", "colorful");
+  await pick("Font size", "large");
   await page.evaluate(() => window.app.setting.close());
   await sleep(500);
   const colors = await page.evaluate(() => [...document.querySelectorAll(".mindmap-studio-node.is-d1 rect")].map(r => getComputedStyle(r).fill));
