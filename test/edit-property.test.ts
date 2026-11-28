@@ -30,7 +30,7 @@ function randomNote(r: () => number): string {
       rows.push(`${"  ".repeat(depth)}${pick(["-", "-", "*", "1."])} ${pick(["", "[ ] ", "[x] "])}${word}`);
     }
     else if (k < 0.8) rows.push(`${"  ".repeat(depth)}段落 ${word}`);
-    else if (k < 0.9) rows.push("");
+    else if (k < 0.9) rows.push("", ...(r() < 0.3 ? [""] : []));   // 空行，有時連兩行
     else rows.push("```", `- 程式碼 ${word}`, "```");
   }
   const text = rows.join(eol);
@@ -67,10 +67,12 @@ describe("3.15 性質測試：操作範圍外的行不變", () => {
       const path = paths[Math.floor(r() * paths.length)]!;
       const n = nodeAt(note.root, path)!;
       const type = TYPES[Math.floor(r() * TYPES.length)]!;
-      const target = paths[Math.floor(r() * paths.length)]!;
+      // 三分之一的機率拿自己的祖先當目標：「拖到自己父節點之前／之後」最容易出錯
+      const target = r() < 0.33 && path.length > 1 ? path.slice(0, 1 + Math.floor(r() * (path.length - 1))) : paths[Math.floor(r() * paths.length)]!;
       const op: EditOp =
         type === "rename" || type === "addChild" || type === "addSibling" ? { type, path, expect: n.text, text: "新的" }
-        : type === "drop" ? { type, path, expect: n.text, target, targetExpect: nodeAt(note.root, target)!.text }
+        : type === "drop" ? { type, path, expect: n.text, target, targetExpect: nodeAt(note.root, target)!.text,
+                              position: (["inside", "before", "after"] as const)[Math.floor(r() * 3)] }
         : { type, path, expect: n.text };
 
       const res = applyEdit(text, op);
@@ -99,6 +101,21 @@ describe("3.15 性質測試：操作範圍外的行不變", () => {
           expect(after.length, ctx).toBe(before.length);
           expect([...after].map(norm).sort(), ctx).toEqual([...before].map(norm).sort());
           if (type !== "drop" || n.kind !== "heading") expect(isSubsequence(outside, after), ctx).toBe(true);
+        }
+      }
+      // 拖放：重新剖析後，被拖的節點真的在該在的位置（只檢查範圍外的行抓不到「放錯地方」）
+      if (type === "drop" && op.type === "drop" && res.focus && res.text !== text) {
+        const newRoot = parse(res.text, "").root;
+        const moved = nodeAt(newRoot, res.focus)!;
+        const idx = res.focus[res.focus.length - 1]!;
+        const parent = nodeAt(newRoot, res.focus.slice(0, -1))!;
+        const targetText = op.targetExpect;
+        expect(moved.text, ctx).toBe(n.text);
+        if (op.position === "before") expect(parent.children[idx + 1]?.text, ctx).toBe(targetText);
+        else if (op.position === "after") expect(parent.children[idx - 1]?.text, ctx).toBe(targetText);
+        else {
+          if (op.target.length) expect(parent.text, ctx).toBe(targetText);
+          expect(idx, ctx).toBe(parent.children.filter(c => c.kind === moved.kind).length - 1 + parent.children.findIndex(c => c.kind === moved.kind));
         }
       }
       // 結果仍然剖析得出，且 focus 指向存在的節點

@@ -280,3 +280,89 @@ describe("3.13 以節點路徑＋文字找回節點", () => {
     expect(applyEdit(md("- a"), { type: "addChild", path: [], expect: "任何", text: "x" }).ok).toBe(true);
   });
 });
+
+describe("drag-reorder 1.1 插在目標之前／之後", () => {
+  const dropAt = (t: string, path: number[], e: string, target: number[], te: string, position: "before" | "after") =>
+    applyEdit(t, { type: "drop", path, expect: e, target, targetExpect: te, position });
+
+  it("清單：插到前一個兄弟之前", () => {
+    expect(ok(dropAt(md("- a", "- b", "- c"), [2], "c", [0], "a", "before"))).toBe(md("- c", "- a", "- b"));
+  });
+
+  it("清單：跨分支插到某節點之後，改用目標的縮排，子樹跟著", () => {
+    const t = md("- a", "  - a1", "  - a2", "- b", "  - b1");
+    const r = dropAt(t, [1], "b", [0, 0], "a1", "after");
+    expect(ok(r)).toBe(md("- a", "  - a1", "  - b", "    - b1", "  - a2"));
+    expect(r.ok && r.focus).toEqual([0, 1]);
+  });
+
+  it("清單：往後搬（目標在被拖節點之後）也對", () => {
+    expect(ok(dropAt(md("- a", "- b", "- c"), [0], "a", [2], "c", "after"))).toBe(md("- b", "- c", "- a"));
+  });
+
+  it("清單：插在目標之後時，目標的子樹與段落都在新節點之前", () => {
+    const t = md("- a", "  - a1", "  說明", "- b");
+    expect(ok(dropAt(t, [1], "b", [0], "a", "before"))).toBe(md("- b", "- a", "  - a1", "  說明"));
+  });
+
+  it("標題：插到另一個標題之後並改成同層，子標題跟著位移", () => {
+    const t = md("# A", "## A1", "### A1x", "# B", "### B1");
+    expect(ok(dropAt(t, [0, 0], "A1", [1], "B", "after"))).toBe(md("# A", "# B", "### B1", "# A1", "## A1x"));
+  });
+
+  it("標題：插到另一個標題之前", () => {
+    const t = md("# A", "# B", "## B1");
+    expect(ok(dropAt(t, [1, 0], "B1", [0], "A", "before"))).toBe(md("# B1", "# A", "# B"));
+  });
+
+  it("位置不變時文字不變（仍算成功，不寫入由呼叫端判斷）", () => {
+    const t = md("- a", "- b");
+    expect(ok(dropAt(t, [1], "b", [0], "a", "after"))).toBe(t);
+  });
+
+  it("沒給 position 等於 inside（既有行為）", () => {
+    const t = md("- a", "- b");
+    expect(ok(applyEdit(t, { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a" }))).toBe(md("- a", "\t- b"));
+  });
+});
+
+describe("drag-reorder 1.3 依位置判斷能不能放", () => {
+  const t = md("# A", "- a", "  - a1", "- b", "# B");
+
+  it("清單對清單、標題對標題可以", () => {
+    expect(canDrop(t, [0, 1], [0, 0], "before")).toBe(true);
+    expect(canDrop(t, [1], [0], "after")).toBe(true);
+  });
+
+  it("種類不同不行：清單插到標題旁、標題插到清單旁", () => {
+    expect(canDrop(t, [0, 0], [1], "before")).toBe(false);
+    expect(canDrop(t, [1], [0, 0], "after")).toBe(false);
+  });
+
+  it("自己、自己的子孫不行；根沒有前後", () => {
+    expect(canDrop(t, [0, 0], [0, 0], "before")).toBe(false);
+    expect(canDrop(t, [0, 0], [0, 0, 0], "after")).toBe(false);
+    expect(canDrop(t, [0], [], "before")).toBe(false);
+  });
+
+  it("標題層級會超出 H1–H6 不行", () => {
+    const deep = md("###### A", "# B", "## B1", "###### B1x");
+    expect(canDrop(deep, [1, 0], [0], "after")).toBe(false);
+  });
+});
+
+describe("drag-reorder 邊界：插入點落在被拖的那段之內", () => {
+  it("把最後一個子節點拖到父節點之後（子節點那段結尾有空行）", () => {
+    const t = md("- a", "  - b", "", "- c");
+    expect(ok(applyEdit(t, { type: "drop", path: [0, 0], expect: "b", target: [0], targetExpect: "a", position: "after" })))
+      .toBe(md("- a", "- b", "", "- c"));
+  });
+});
+
+describe("drag-reorder 邊界：拖進後面接著頂格內容的清單項目（性質測試 seed 1649／2138／3930）", () => {
+  it("成為子節點時插在頂格段落之前，才不會脫離清單", () => {
+    const t = md("- a", "段落", "- b");
+    expect(ok(applyEdit(t, { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a" })))
+      .toBe(md("- a", "\t- b", "段落"));
+  });
+});

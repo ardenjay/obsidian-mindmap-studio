@@ -17,7 +17,10 @@ export type EditOp =
   | { type: "addSibling"; path: Path; expect: string; text: string }
   | { type: "delete"; path: Path; expect: string }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
-  | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string };
+  | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition };
+
+/** 拖放的落點：插在目標之前、之後，或成為目標的最後一個子節點 */
+export type DropPosition = "before" | "after" | "inside";
 
 export type EditResult =
   | { ok: true; text: string; focus: Path | null }
@@ -58,7 +61,7 @@ export function applyEdit(text: string, op: EditOp): EditResult {
     case "drop": {
       const dest = nodeAt(note.root, op.target);
       if (!dest || (dest.kind !== "root" && dest.text !== op.targetExpect)) return fail("stale");
-      return dropInto(note, op.path, op.target);
+      return dropInto(note, op.path, op.target, op.position ?? "inside");
     }
   }
 }
@@ -270,11 +273,20 @@ const headingsIn = (n: MindNode): MindNode[] => {
 };
 
 /** 拖到 target 時標題要變成的層級差；不允許時回 null。只看樹，拖曳中的畫面也直接用它 */
-export function dropCheck(root: MindNode, path: Path, target: Path): { n: MindNode; t: MindNode; delta: number } | null {
+export function dropCheck(
+  root: MindNode, path: Path, target: Path, position: DropPosition = "inside",
+): { n: MindNode; t: MindNode; delta: number } | null {
   if (!path.length) return null;
   const n = nodeAt(root, path), t = nodeAt(root, target);
   if (!n || !t) return null;
   if (target.length >= path.length && path.every((x, i) => target[i] === x)) return null;   // 自己或子孫
+  if (position !== "inside") {
+    // 插在前後＝成為目標的兄弟：只允許同種類（design 決策 3），根沒有兄弟
+    if (t.kind === "root" || t.kind !== n.kind) return null;
+    if (n.kind !== "heading") return { n, t, delta: 0 };
+    const delta = t.level - n.level;
+    return headingsIn(n).some(h => h.level + delta < 1 || h.level + delta > 6) ? null : { n, t, delta };
+  }
   if (n.kind === "heading" && t.kind === "list") return null;                              // 標題不進清單
   if (n.kind !== "heading") return { n, t, delta: 0 };
   const delta = (t.kind === "root" ? 1 : t.level + 1) - n.level;
@@ -283,19 +295,32 @@ export function dropCheck(root: MindNode, path: Path, target: Path): { n: MindNo
 }
 
 /** 給畫面用：拖曳中判斷能不能放 */
-export function canDrop(text: string, path: Path, target: Path): boolean {
-  return dropCheck(parse(text, "").root, path, target) !== null;
+export function canDrop(text: string, path: Path, target: Path, position: DropPosition = "inside"): boolean {
+  return dropCheck(parse(text, "").root, path, target, position) !== null;
 }
 
-function dropInto(note: ParsedNote, path: Path, target: Path): EditResult {
-  const ok = dropCheck(note.root, path, target);
+function dropInto(note: ParsedNote, path: Path, target: Path, position: DropPosition): EditResult {
+  const ok = dropCheck(note.root, path, target, position);
   if (!ok) return fail("invalid");
   const { n, t, delta } = ok;
   const { lines, root } = note;
 
   let moved = block(lines, n);
   let at: number;
-  if (n.kind === "heading") {
+  if (position !== "inside") {
+    // 成為目標的兄弟：清單用目標的縮排、標題用目標的層級
+    if (n.kind === "heading") {
+      for (const h of headingsIn(n)) {
+        const k = h.line - n.bodyStart;
+        moved[k] = moved[k]!.replace(/^( {0,3})#{1,6}/, (_, sp: string) => sp + "#".repeat(h.level + delta));
+      }
+    } else moved = reindent(moved, n.indent, t.indent);
+    if (position === "before") at = t.bodyStart;
+    else {
+      const end = t.kind === "list" && t.indent ? beforeColumnZero(lines, t.line + 1, t.end) : t.end;
+      at = trimBlankEnd(lines, end, t.line + 1);
+    }
+  } else if (n.kind === "heading") {
     for (const h of headingsIn(n)) {
       const k = h.line - n.bodyStart;
       moved[k] = moved[k]!.replace(/^( {0,3})#{1,6}/, (_, sp: string) => sp + "#".repeat(h.level + delta));
@@ -304,11 +329,14 @@ function dropInto(note: ParsedNote, path: Path, target: Path): EditResult {
   } else {
     moved = reindent(moved, n.indent, t.kind === "list" ? childIndent(root, t) : "");
     const lastList = listChildren(t).filter(c => c !== n).pop();
-    if (t.kind === "list") at = trimBlankEnd(lines, t.end, t.line + 1);
+    // 跟新增子節點同一條規則：縮排的項目不能插在頂格內容之後，否則會脫離清單
+    if (t.kind === "list") at = trimBlankEnd(lines, beforeColumnZero(lines, t.line + 1, t.end), t.line + 1);
     else if (lastList) at = trimBlankEnd(lines, lastList.end, lastList.line + 1);
     else at = trimBlankEnd(lines, t.bodyEnd, t.kind === "root" ? 0 : t.line + 1);
   }
 
+  // 往回略過空行時可能退進被拖的那段裡（它結尾的空行），那就等於緊接在它之後
+  if (at > n.bodyStart && at < n.end) at = n.end;
   const rows = [...lines.slice(0, n.bodyStart), ...lines.slice(n.end)];
   if (at > n.bodyStart) at -= n.end - n.bodyStart;
   rows.splice(at, 0, ...moved);
