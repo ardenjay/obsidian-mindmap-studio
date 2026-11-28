@@ -44,7 +44,7 @@
 
 /* 狀態只動外框，不改底色 */
 .mindmap-studio-node.is-selected rect { stroke: var(--mm-select); stroke-width: 2; }
-.mindmap-studio-node.is-dragging { opacity: .55; }
+.mindmap-studio-node.is-dragging { opacity: .55; pointer-events: none; }
 .mindmap-studio-node.is-drop-no rect { stroke: var(--mm-danger); stroke-width: 2; stroke-dasharray: 4 3; }
 
 /* 拖曳預覽（照 GitMind）：目標位置只畫被拖的節點本身，淡色＋橙色框；原位置留橙色小標記 */
@@ -61,6 +61,7 @@
 
 .mindmap-studio-input {
   position: absolute; z-index: 10; box-sizing: border-box; padding: 0 10px;
+  left: var(--mm-input-x); top: var(--mm-input-y); min-width: var(--mm-input-w); height: var(--mm-input-h);
   font-size: 14px; border: 2px solid var(--mm-select); border-radius: 5px;
   background: var(--background-primary); color: var(--text-normal);
 }

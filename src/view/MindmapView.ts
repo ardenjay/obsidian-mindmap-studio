@@ -7,7 +7,7 @@
 import { ItemView, Notice, TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText } from "../core/display";
 import { findSlot } from "../core/dropzone";
-import { applyEdit, dropCheck, type DropPosition, type EditOp, type Path } from "../core/edit";
+import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { keyToAction, navigate, type Action } from "../core/keymap";
 import { layout, type Box } from "../core/layout";
@@ -66,7 +66,7 @@ export class MindmapView extends ItemView {
     const el = this.contentEl;
     el.removeClass("mm-theme-business", "mm-theme-accent", "mm-theme-colorful");
     el.addClass(`mm-theme-${this.settings.theme}`);
-    el.style.setProperty("--mm-scale", String(fontScale(this.settings.fontSize)));
+    el.setCssProps({ "--mm-scale": String(fontScale(this.settings.fontSize)) });
   }
 
   /** 設定變更時由外掛呼叫：重新套用並重畫（重新置中／縮放） */
@@ -333,10 +333,13 @@ export class MindmapView extends ItemView {
     if (!b) return;
     this.input?.remove();
     const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input", type: "text", value: n.text });
-    input.style.left = `${this.pan.x + b.x * this.zoom}px`;
-    input.style.top = `${this.pan.y + b.y * this.zoom}px`;
-    input.style.minWidth = `${Math.max(b.w * this.zoom, 160)}px`;
-    input.style.height = `${b.h * this.zoom}px`;
+    // 位置與大小用 CSS 變數（外掛準則：不直接寫 inline style），樣式表負責套用
+    input.setCssProps({
+      "--mm-input-x": `${this.pan.x + b.x * this.zoom}px`,
+      "--mm-input-y": `${this.pan.y + b.y * this.zoom}px`,
+      "--mm-input-w": `${Math.max(b.w * this.zoom, 160)}px`,
+      "--mm-input-h": `${b.h * this.zoom}px`,
+    });
     this.input = input;
     input.focus();
     input.select();
@@ -367,16 +370,29 @@ export class MindmapView extends ItemView {
   /** 套用編輯：在 vault.process 裡以當下最新內容重新定位節點（design.md 決策 5） */
   private async apply(op: EditOp, thenEdit = false): Promise<void> {
     if (!this.file) return;
-    let before = "", after = "", focus: Path | null = null, reason: string | null = null;
+    let before = "", focus: Path | null = null, reason: string | null = null;
+    let sides: Sides | null = null;
+    // 第一步：內容（Vault.process，寫入當下重新定位節點）
     await this.app.vault.process(this.file, data => {
-      const r = applyEdit(data, op);
+      const r = applyEditCore(data, op);
       if (!r.ok) { reason = r.reason; return data; }
-      before = data; after = r.text; focus = r.focus;
+      before = data; focus = r.focus;
+      sides = sidesAfterEdit(data, op, r);
       return r.text;
     });
     if (reason === "stale") { new Notice("The note changed in the meantime; this edit was not saved."); return; }
     if (reason) return;                                   // 做不到的操作（例如沒有兄弟可交換）：不做事
-    this.history.record(before, after);
+    // 第二步：左右固定清單用 Obsidian 的 frontmatter API 寫（publish-prep 決策 2）
+    const next = sides as Sides | null;
+    if (next) {
+      await this.app.fileManager.processFrontMatter(this.file, fm => {
+        for (const [side, key] of [["left", "mindmap-left"], ["right", "mindmap-right"]] as const) {
+          if (next[side].length) fm[key] = next[side]; else delete fm[key];
+        }
+      });
+    }
+    // 兩步都完成後才記入復原：復原會整篇寫回編輯前的內容
+    this.history.record(before, await this.app.vault.read(this.file));
     await this.reload();
     if (focus && this.root) {
       const n = (focus as Path).reduce<MindNode | undefined>((x, i) => x?.children[i], this.root);
@@ -489,7 +505,7 @@ export class MindmapView extends ItemView {
       if (!hit || !hitBox) return;
       floating = this.drawNode(hit, { ...hitBox, x: hitBox.x + dx / this.zoom, y: hitBox.y + dy / this.zoom }, false);
       floating.addClass("is-dragging");
-      floating.style.pointerEvents = "none";
+      // 不擋滑鼠：交給 .is-dragging 的 pointer-events: none
       this.stage.appendChild(floating);
     };
 

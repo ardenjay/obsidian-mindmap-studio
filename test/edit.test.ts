@@ -412,3 +412,35 @@ describe("pinned-sides 5.1 拖放時凍結其他第一層節點", () => {
     expect(ok(r)).toBe('---\nmindmap-left: ["b"]\nmindmap-right: ["a"]\n---\n' + md("- b", "- a"));
   });
 });
+
+import { applyEditCore, sidesAfterEdit } from "../src/core/edit";
+
+describe("publish-prep 1.3 sidesAfterEdit：算出編輯後的左右清單（不改 frontmatter 文字）", () => {
+  const run = (t: string, op: Parameters<typeof applyEditCore>[1]) => {
+    const r = applyEditCore(t, op);
+    if (!r.ok) throw new Error("預期成功");
+    return { core: r, sides: sidesAfterEdit(t, op, r) };
+  };
+
+  it("drop 帶 side＋freeze：整組清單；內容本身不含 frontmatter 變動", () => {
+    const t = md("# 動作", "# 作用", "# Video");
+    const { core, sides } = run(t, { type: "drop", path: [2], expect: "Video", target: [1], targetExpect: "作用", position: "after",
+      side: "right", freeze: { 動作: "right", 作用: "right" } });
+    expect(sides).toEqual({ left: [], right: ["動作", "作用", "Video"] });
+    expect(core.text).toBe(t);
+  });
+
+  it("第一層改名、刪除：清單跟著改；非第一層、沒固定過：null（不需寫 frontmatter）", () => {
+    const t = '---\nmindmap-left: ["a"]\n---\n' + md("- a", "  - x", "- b");
+    expect(run(t, { type: "rename", path: [0], expect: "a", text: "A" }).sides).toEqual({ left: ["A"], right: [] });
+    expect(run(t, { type: "delete", path: [0], expect: "a" }).sides).toEqual({ left: [], right: [] });
+    expect(run(t, { type: "rename", path: [0, 0], expect: "x", text: "y" }).sides).toBeNull();
+    expect(run(t, { type: "rename", path: [1], expect: "b", text: "c" }).sides).toBeNull();
+  });
+
+  it("applyEdit 的結果不變（＝核心結果再寫入清單）", () => {
+    const t = md("- a", "- b");
+    const op: Parameters<typeof applyEdit>[1] = { type: "drop", path: [1], expect: "b", target: [0], targetExpect: "a", position: "before", side: "right" };
+    expect(ok(applyEdit(t, op))).toBe('---\nmindmap-right: ["b"]\n---\n' + md("- b", "- a"));
+  });
+});

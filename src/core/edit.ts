@@ -6,7 +6,7 @@
  */
 import { content, parse, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
-import { readSides, removeFromSides, renameInSides, setSide, setSides } from "./sides";
+import { readSides, setSides, type Sides } from "./sides";
 import type { Side } from "./layout";
 
 /** 從根往下的子節點索引序列；[] 是根 */
@@ -51,27 +51,46 @@ const fail = (reason: "stale" | "invalid"): EditResult => ({ ok: false, reason }
 export function applyEdit(text: string, op: EditOp): EditResult {
   const r = applyEditCore(text, op);
   if (!r.ok || op.type === "noop") return r;
-  // 第一層節點的左右固定清單（frontmatter）跟著同步，與內容修改同一次寫入
-  let t = r.text;
-  if (op.type === "rename" && op.path.length === 1) t = renameInSides(t, op.expect, clean(op.text));
-  if (op.type === "delete" && op.path.length === 1) t = removeFromSides(t, op.expect);
-  if (op.type === "drop") {
-    const firstLevel = r.focus?.length === 1;
-    if (firstLevel && op.side && op.freeze) {
-      // 依放下後的第一層順序整組寫入；沒在 freeze 裡、也不是被拖的節點，保留它原本的記錄
-      const old = readSides(t);
-      const sideOf = (x: string): Side | undefined =>
-        x === op.expect ? op.side : op.freeze![x] ?? (old.left.includes(x) ? "left" : old.right.includes(x) ? "right" : undefined);
-      const names = parse(t, "").root.children.map(c => c.text);
-      const uniq = [...new Set(names)];
-      t = setSides(t, { left: uniq.filter(x => sideOf(x) === "left"), right: uniq.filter(x => sideOf(x) === "right") });
-    } else if (firstLevel && op.side) t = setSide(t, op.expect, op.side);
-    else if (!firstLevel && op.path.length === 1) t = removeFromSides(t, op.expect);
-  }
-  return { ...r, text: t };
+  // 第一層節點的左右固定清單（frontmatter）跟著同步；Obsidian 裡由 view 改用 processFrontMatter 寫入
+  const sides = sidesAfterEdit(text, op, r);
+  return sides ? { ...r, text: setSides(r.text, sides) } : r;
 }
 
-function applyEditCore(text: string, op: EditOp): EditResult {
+/**
+ * 編輯後 frontmatter 的左右固定清單應有的值；不需要變動時回 null（publish-prep 決策 2）。
+ * 只算值、不寫檔：view 先用 vault.process 寫內容，再用 processFrontMatter 寫這兩個欄位。
+ */
+export function sidesAfterEdit(before: string, op: EditOp, r: Extract<EditResult, { ok: true }>): Sides | null {
+  const old = readSides(before);
+  const has = (x: string) => old.left.includes(x) || old.right.includes(x);
+  const map = (f: (xs: string[]) => string[]): Sides => ({ left: f(old.left), right: f(old.right) });
+  let next: Sides | null = null;
+  if (op.type === "rename" && op.path.length === 1 && has(op.expect)) {
+    const to = clean(op.text);
+    next = map(xs => xs.map(x => (x === op.expect ? to : x)));
+  } else if (op.type === "delete" && op.path.length === 1 && has(op.expect)) {
+    next = map(xs => xs.filter(x => x !== op.expect));
+  } else if (op.type === "drop") {
+    const firstLevel = r.focus?.length === 1;
+    if (firstLevel && op.side && op.freeze) {
+      // 依放下後的第一層順序整組寫入；不在 freeze、也不是被拖的節點，保留原本的記錄
+      const sideOf = (x: string): Side | undefined =>
+        x === op.expect ? op.side : op.freeze![x] ?? (old.left.includes(x) ? "left" : old.right.includes(x) ? "right" : undefined);
+      const names = [...new Set(parse(r.text, "").root.children.map(c => c.text))];
+      next = { left: names.filter(x => sideOf(x) === "left"), right: names.filter(x => sideOf(x) === "right") };
+    } else if (firstLevel && op.side) {
+      const other = op.side === "left" ? "right" : "left";
+      next = { left: [], right: [] };
+      next[other] = old[other].filter(x => x !== op.expect);
+      next[op.side] = old[op.side].includes(op.expect) ? old[op.side] : [...old[op.side], op.expect];
+    } else if (!firstLevel && op.path.length === 1 && has(op.expect)) {
+      next = map(xs => xs.filter(x => x !== op.expect));
+    }
+  }
+  return next && JSON.stringify(next) !== JSON.stringify(old) ? next : null;
+}
+
+export function applyEditCore(text: string, op: EditOp): EditResult {
   if (op.type === "noop") return { ok: true, text, focus: null };
 
   const note = parse(text, "");

@@ -224,6 +224,12 @@ try {
     if (release) { await page.mouse.up(); await sleep(700); }
   };
   const preview = () => page.locator(".mindmap-studio-node.is-preview");
+  /** 讀 frontmatter 的值（Obsidian 用 processFrontMatter 寫，格式會正規化，所以比值不比字） */
+  const fm = async p => {
+    await sleep(300);
+    return page.evaluate(p => window.app.metadataCache.getFileCache(window.app.vault.getAbstractFileByPath(p))?.frontmatter ?? {}, p);
+  };
+  const body = t => t.replace(/^---\n[\s\S]*?\n---\n/, "");
 
   const s0 = await read();
   // A：「設計」拖到「需求」上緣 → 放開前出現預覽且位置在需求之前，筆記未變
@@ -403,8 +409,10 @@ try {
   await sleep(700);
   check("balanced：復原回原狀", (await read2()) === INITIAL2, await read2());
   await dragTo("A", "D", "top");
+  const fm2 = await fm(NOTE2);
   check("balanced＋pinned：拖到另一側＝調整第一層順序，並在 frontmatter 固定到該側",
-    (await read2()) === '---\nmindmap-left: ["C", "A", "D"]\nmindmap-right: ["B"]\n---\n' + "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n", await read2());
+    body(await read2()) === "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n" &&
+    JSON.stringify(fm2["mindmap-left"]) === '["C","A","D"]' && JSON.stringify(fm2["mindmap-right"]) === '["B"]', JSON.stringify(fm2) + "\n" + await read2());
 
   // ── pinned-sides：拖到哪側就固定在哪側（記在 frontmatter）──────────────────
   await page.evaluate(async p => {
@@ -436,7 +444,8 @@ try {
   await page.mouse.up();
   await sleep(800);
   const t3 = await read3();
-  check("pinned：frontmatter 記錄被拖的 Video，其他節點也凍結在原本的一側", t3.startsWith('---\nmindmap-right: ["動作", "Video", "作用"]\n---\n'), t3);
+  const fm3 = await fm(NOTE3);
+  check("pinned：frontmatter 記錄被拖的 Video，其他節點也凍結在原本的一側", JSON.stringify(fm3["mindmap-right"]) === '["動作","Video","作用"]' && !fm3["mindmap-left"], JSON.stringify(fm3));
   const vid2 = await rectOf("Video"), root2 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   check("pinned：放開後 Video 留在右側（重新平衡也不會跑回左邊）", vid2.x > root2.x + root2.width, JSON.stringify({ vid2, root2 }));
   const clips = [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
@@ -469,7 +478,13 @@ try {
   const sidesNow = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r4b.x + r4b.width));
   check("freeze：Video 拖到右邊後，三個第一層節點都在右邊", sidesNow.every(Boolean), JSON.stringify(sidesNow));
   const t4 = await read4();
-  check("freeze：frontmatter 三個都記在右側、其他欄位不變", t4.startsWith('---\ntags: x\nmindmap-right: ["動作", "作用", "Video"]\n---\n'), t4);
+  const fm4 = await fm(NOTE4);
+  check("freeze：frontmatter 三個都記在右側、其他欄位的值不變", JSON.stringify(fm4["mindmap-right"]) === '["動作","作用","Video"]' && fm4.tags === "x", JSON.stringify(fm4));
+  // 兩步寫入（內容＋processFrontMatter）後，Ctrl+Z 一次就整篇回到拖曳前
+  await page.locator(".mindmap-studio-svg").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z");
+  await sleep(800);
+  check("publish-prep：拖曳換邊後 Ctrl+Z 一次還原內容與 frontmatter", (await read4()) === INITIAL4, await read4());
 
   // ── settings：設定頁與即時套用 ─────────────────────────────────────────────
   const plugin = "window.app.plugins.plugins['mindmap-studio']";
@@ -498,10 +513,10 @@ try {
   const r5 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   const allRight = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r5.x + r5.width));
   check("settings：改成只往右，已開的圖立即全部在右", allRight.every(Boolean), JSON.stringify(allRight));
-  const before5 = (await read4()).split("---\n")[1];
+  const before5 = JSON.stringify(await fm(NOTE4));
   await dragTo("Video", "動作", "top");
   const after5 = await read4();
-  check("settings：只往右時拖曳不改 frontmatter 的左右清單", after5.split("---\n")[1] === before5 && after5.includes("# Video\n") , after5.slice(0, 120));
+  check("settings：只往右時拖曳不改 frontmatter 的左右清單", JSON.stringify(await fm(NOTE4)) === before5 && after5.includes("# Video\n"), after5.slice(0, 160));
   // 彩色分支＋字級大
   await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("mindmap-studio"); });
   await sleep(400);
