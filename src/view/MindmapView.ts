@@ -77,7 +77,7 @@ export class MindmapView extends ItemView {
   }
 
   getViewType(): string { return VIEW_TYPE; }
-  getDisplayText(): string { return this.file ? `Mind map: ${this.file.basename}` : "Mind map"; }
+  getDisplayText(): string { return this.file ? `Mindmap: ${this.file.basename}` : "Mindmap"; }
   getIcon(): string { return "git-fork"; }
 
   getState(): Record<string, unknown> { return { file: this.file?.path }; }
