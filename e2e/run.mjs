@@ -97,7 +97,10 @@ try {
       await sleep(1500);
     }
   }
-  check("指令「以心智圖開啟目前筆記」存在且可執行", cmd === true);
+  check("指令「Open current note as mind map」存在且可執行", cmd === true);
+  check("介面英文：指令名稱與分頁標題", await page.evaluate(() =>
+    window.app.commands.commands["mindmap-studio:open-current-note"]?.name.endsWith("Open current note as mind map") &&
+    window.app.workspace.getLeavesOfType("mindmap-studio-view")[0]?.getDisplayText().startsWith("Mind map: ")));
   await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
   await sleep(500);
   check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length) === 1);

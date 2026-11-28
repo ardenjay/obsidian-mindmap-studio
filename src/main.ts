@@ -14,7 +14,7 @@ export default class MindmapStudioPlugin extends Plugin {
     // 指令 id 由 Obsidian 自動加上外掛 id 前綴（mindmap-studio:open-current-note），不會跟其他心智圖外掛撞名
     this.addCommand({
       id: "open-current-note",
-      name: "以心智圖開啟目前筆記",
+      name: "Open current note as mind map",
       checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
         if (!(file instanceof TFile) || file.extension !== "md") return false;
@@ -23,7 +23,7 @@ export default class MindmapStudioPlugin extends Plugin {
       },
     });
 
-    this.addRibbonIcon("git-fork", "以心智圖開啟目前筆記", () => {
+    this.addRibbonIcon("git-fork", "Open current note as mind map", () => {
       const file = this.app.workspace.getActiveFile();
       if (file instanceof TFile && file.extension === "md") void this.open(file);
     });

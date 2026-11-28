@@ -77,7 +77,7 @@ export class MindmapView extends ItemView {
   }
 
   getViewType(): string { return VIEW_TYPE; }
-  getDisplayText(): string { return this.file ? `心智圖：${this.file.basename}` : "心智圖"; }
+  getDisplayText(): string { return this.file ? `Mind map: ${this.file.basename}` : "Mind map"; }
   getIcon(): string { return "git-fork"; }
 
   getState(): Record<string, unknown> { return { file: this.file?.path }; }
@@ -374,7 +374,7 @@ export class MindmapView extends ItemView {
       before = data; after = r.text; focus = r.focus;
       return r.text;
     });
-    if (reason === "stale") { new Notice("筆記剛被改過，這次編輯沒有寫入"); return; }
+    if (reason === "stale") { new Notice("The note changed in the meantime; this edit was not saved."); return; }
     if (reason) return;                                   // 做不到的操作（例如沒有兄弟可交換）：不做事
     this.history.record(before, after);
     await this.reload();
@@ -396,7 +396,7 @@ export class MindmapView extends ItemView {
     const current = await this.app.vault.read(this.file);
     const r = kind === "undo" ? this.history.undo(current) : this.history.redo(current);
     if (!r.ok) {
-      new Notice(kind === "undo" ? "沒有可復原的步驟，或筆記在這之間被改過" : "沒有可重做的步驟，或筆記在這之間被改過");
+      new Notice(kind === "undo" ? "Nothing to undo, or the note changed in the meantime." : "Nothing to redo, or the note changed in the meantime.");
       return;
     }
     let changed = false;
@@ -404,7 +404,7 @@ export class MindmapView extends ItemView {
       if (data !== current) { changed = true; return data; }
       return r.text;
     });
-    if (changed) { this.history.clear(); new Notice("筆記剛被改過，無法復原"); }
+    if (changed) { this.history.clear(); new Notice("The note changed in the meantime; cannot undo."); }
   }
 
   // ── 鍵盤 ────────────────────────────────────────────────────────────────────
