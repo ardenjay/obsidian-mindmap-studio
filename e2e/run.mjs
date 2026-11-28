@@ -1,0 +1,183 @@
+/**
+ * 端對端測試：在真的 Obsidian（AppImage）裡跑外掛，用 CDP 操作並檢查寫回筆記的內容。
+ *
+ * 全部用臨時目錄：臨時 vault、臨時的 Obsidian 設定資料夾（--user-data-dir），
+ * 不碰使用者的 vault 與 ~/.config/obsidian。需要先 npm run build。
+ *   npm run e2e            （OBSIDIAN_APPIMAGE 可指定 AppImage 路徑）
+ */
+import { spawn } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const APPIMAGE = process.env.OBSIDIAN_APPIMAGE ?? `${process.env.HOME}/Applications/Obsidian-1.15.1.AppImage`;
+const PORT = 9300 + Math.floor(Math.random() * 500);
+const ROOT = mkdtempSync(join(tmpdir(), "mindmap-lab-e2e-"));
+const VAULT = join(ROOT, "vault"), UD = join(ROOT, "userdata"), SHOTS = process.env.E2E_SHOTS ?? join(ROOT, "shots");
+
+const NOTE = "測試.md";
+const INITIAL = "# 專案\n- 需求\n  - 訪談\n- 設計\n## 時程\n- [ ] 第一週\n";
+
+// ── 臨時 vault 與設定 ─────────────────────────────────────────────────────────
+mkdirSync(join(VAULT, ".obsidian/plugins/mindmap-lab"), { recursive: true });
+mkdirSync(UD, { recursive: true });
+mkdirSync(SHOTS, { recursive: true });
+for (const f of ["main.js", "manifest.json", "styles.css"]) cpSync(f, join(VAULT, ".obsidian/plugins/mindmap-lab", f));
+writeFileSync(join(VAULT, ".obsidian/community-plugins.json"), JSON.stringify(["mindmap-lab"]));
+writeFileSync(join(VAULT, NOTE), INITIAL);
+writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
+
+const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
+  "--no-sandbox", `--user-data-dir=${UD}`, `--remote-debugging-port=${PORT}`],
+  { env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: "1" }, stdio: "ignore", detached: true });
+
+const results = [];
+const check = (name, ok, detail = "") => { results.push({ name, ok }); console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : `\n    ${detail}`}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let browser;
+try {
+  // 等 CDP 起來
+  for (let i = 0; i < 60; i++) {
+    try { await fetch(`http://127.0.0.1:${PORT}/json/version`); break; } catch { await sleep(1000); }
+  }
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  let page;
+  for (let i = 0; i < 60 && !page; i++) {
+    page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes("index.html"));
+    if (!page) await sleep(1000);
+  }
+  if (!page) throw new Error("找不到 Obsidian 的 vault 視窗");
+  await page.waitForFunction(() => window.app?.workspace?.layoutReady, null, { timeout: 60000 });
+
+  // 第一次開有外掛的 vault 會問要不要信任作者
+  const trust = page.getByRole("button", { name: /Trust author|信任/ });
+  if (await trust.count()) await trust.first().click();
+  await page.waitForFunction(() => window.app.plugins.enabledPlugins.has("mindmap-lab"), null, { timeout: 30000 })
+    .then(() => check("外掛載入並啟用", true), e => check("外掛載入並啟用", false, String(e)));
+
+  const read = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE);
+  const nodes = () => page.locator(".mindmap-lab-node");
+  const node = text => page.locator(".mindmap-lab-node", { has: page.locator("text", { hasText: new RegExp(`^(☐ |☑ )?${text}$`) }) });
+
+  // 開筆記 → 執行指令
+  await page.evaluate(async p => {
+    const leaf = window.app.workspace.getLeaf();
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE);
+  // 指令的 checkCallback 看的是「目前作用中的檔案」，要等 Obsidian 真的切過去
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE, { timeout: 10000 });
+  const cmd = await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  check("指令「以心智圖開啟目前筆記」存在且可執行", cmd === true);
+  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await sleep(500);
+  check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);
+  check("根節點顯示檔名", (await page.locator(".mindmap-lab-node.is-root text").textContent()) === "測試");
+  check("待辦節點顯示 ☐", (await node("第一週").count()) === 1);
+  await page.screenshot({ path: join(SHOTS, "1-open.png") });
+
+  // 改字：點選 → F2 → 輸入 → Enter
+  await node("訪談").click();
+  await page.keyboard.press("F2");
+  await page.locator(".mindmap-lab-input").fill("使用者訪談");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("F2 改字寫回筆記（只改那一行）", (await read()) === INITIAL.replace("  - 訪談", "  - 使用者訪談"), await read());
+
+  // Tab 新增子節點並輸入
+  await node("設計").click();
+  await page.keyboard.press("Tab");
+  await page.locator(".mindmap-lab-input").waitFor();
+  await page.keyboard.type("原型");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("Tab 新增子節點（沿用兩格縮排）", (await read()).includes("- 設計\n  - 原型\n"), await read());
+
+  // Alt+↑ 交換
+  await node("設計").click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await sleep(600);
+  check("Alt+↑ 與前一個兄弟交換（子樹一起走）", (await read()).startsWith("# 專案\n- 設計\n  - 原型\n- 需求\n  - 使用者訪談\n"), await read());
+
+  // 復原
+  await page.keyboard.press("Control+z");
+  await sleep(600);
+  check("Ctrl+Z 復原交換", (await read()).startsWith("# 專案\n- 需求\n  - 使用者訪談\n- 設計\n"), await read());
+
+  // 收合
+  const before = await nodes().count();
+  await node("專案").click();
+  await page.keyboard.press(" ");
+  await sleep(300);
+  check("空白鍵收合子樹（筆記不變）", (await nodes().count()) < before && (await read()).includes("# 專案"), `收合後 ${await nodes().count()} / ${before}`);
+  await page.screenshot({ path: join(SHOTS, "2-folded.png") });
+  await page.keyboard.press(" ");
+  await sleep(300);
+
+  // 從編輯器端修改 → 圖跟著更新
+  await page.evaluate(async p => {
+    const f = window.app.vault.getAbstractFileByPath(p);
+    await window.app.vault.modify(f, (await window.app.vault.read(f)) + "- [x] 第二週\n");
+  }, NOTE);
+  await sleep(800);
+  check("筆記被別處修改後，圖上出現新節點", (await node("第二週").count()) === 1);
+
+  // 拖放前先縮小到整張圖都在視窗裡：手動算的滑鼠座標不會自動捲動，節點在視窗外就按不到
+  console.log(`    視窗 ${await page.evaluate(() => `${innerWidth}×${innerHeight}`)}`);
+  const svgBox = await page.locator(".mindmap-lab-svg").boundingBox();
+  await page.mouse.move(svgBox.x + 20, svgBox.y + svgBox.height / 2);
+  await page.mouse.wheel(0, 400);
+  await sleep(300);
+
+  // 拖放：把「第二週」拖到「需求」上
+  const src = await node("第二週").boundingBox(), dst = await node("需求").boundingBox();
+  await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(src.x + 20, src.y + 10, { steps: 5 });
+  await page.mouse.move(dst.x + dst.width / 2, dst.y + dst.height / 2, { steps: 10 });
+  const okMark = await page.locator(".is-drop-ok").count();
+  await page.mouse.up();
+  await sleep(700);
+  check("拖曳中目標顯示可放置", okMark === 1);
+  check("拖放：待辦清單項目成為「需求」的子節點", (await read()).includes("- 需求\n  - 使用者訪談\n  - [x] 第二週\n"), await read());
+
+  // 標題不能拖進清單
+  const h = await node("時程").boundingBox(), l = await node("設計").boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 20, h.y + 10, { steps: 5 });
+  await page.mouse.move(l.x + l.width / 2, l.y + l.height / 2, { steps: 10 });
+  const noMark = await page.locator(".is-drop-no").count();
+  const textBefore = await read();
+  await page.mouse.up();
+  await sleep(500);
+  check("標題拖到清單上顯示不可放置，放開後筆記不變", noMark === 1 && (await read()) === textBefore);
+
+  // Delete
+  await node("原型").click();
+  await page.keyboard.press("Delete");
+  await sleep(600);
+  check("Delete 刪除節點", !(await read()).includes("原型"), await read());
+
+  // 滾輪縮放與拖曳平移
+  const t0 = await page.locator(".mindmap-lab-svg > g").getAttribute("transform");
+  const box = await page.locator(".mindmap-lab-svg").boundingBox();
+  await page.mouse.move(box.x + box.width - 30, box.y + box.height - 30);
+  await page.mouse.wheel(0, -300);
+  await sleep(200);
+  const t1 = await page.locator(".mindmap-lab-svg > g").getAttribute("transform");
+  check("滾輪縮放", t0 !== t1 && /scale\((?!1\))/.test(t1), `${t0} → ${t1}`);
+  await page.screenshot({ path: join(SHOTS, "3-final.png") });
+
+  console.log(`\n最後的筆記內容：\n${await read()}`);
+} catch (e) {
+  check("執行過程沒有例外", false, e.stack ?? String(e));
+} finally {
+  await browser?.close().catch(() => {});
+  try { process.kill(-app.pid, "SIGTERM"); } catch {}
+  const failed = results.filter(r => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} 通過；截圖在 ${SHOTS}`);
+  process.exit(failed ? 1 : 0);
+}
