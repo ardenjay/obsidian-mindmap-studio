@@ -6,11 +6,13 @@
  */
 import { ItemView, Notice, TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText } from "../core/display";
-import { applyEdit, dropCheck, type EditOp, type Path } from "../core/edit";
+import { hitTest } from "../core/dropzone";
+import { applyEdit, dropCheck, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { keyToAction, navigate, type Action } from "../core/keymap";
 import { layout, type Box } from "../core/layout";
 import { parse, type MindNode } from "../core/parse";
+import { previewDrop } from "../core/preview";
 import { carryOver, keyOf, pathOf } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-lab-view";
@@ -23,6 +25,8 @@ interface ViewState { file?: string }
 
 export class MindmapView extends ItemView {
   private file: TFile | null = null;
+  /** 最近一次讀到的筆記原文：拖曳預覽用它跑 applyEdit */
+  private text = "";
   private root: MindNode | null = null;
   private boxes = new Map<MindNode, Box>();
   private collapsed = new Set<MindNode>();
@@ -92,6 +96,7 @@ export class MindmapView extends ItemView {
   private async reload(): Promise<void> {
     if (!this.file || !this.stage) return;
     const text = await this.app.vault.read(this.file);
+    this.text = text;
     const old = this.root;
     const foldKeys = old ? this.keysOf(this.collapsed) : new Set<string>();
     const selKeys = old && this.selected ? this.keysOf(new Set([this.selected])) : new Set<string>();
@@ -124,8 +129,17 @@ export class MindmapView extends ItemView {
 
   private render(): void {
     if (!this.root) return;
+    this.boxes = this.draw(this.root, n => this.collapsed.has(n), {});
+  }
+
+  /**
+   * 排版並畫出一棵樹。平常畫 this.root；拖曳預覽時畫「放下後的樹」，
+   * preview 裡的節點以預覽色呈現、dropNo 標成不可放置。
+   */
+  private draw(root: MindNode, isCollapsed: (n: MindNode) => boolean,
+               marks: { preview?: Set<MindNode>; dropNo?: MindNode | null }): Map<MindNode, Box> {
     this.stage.empty();
-    this.boxes = layout(this.root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, n => this.collapsed.has(n));
+    const boxes = layout(root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, isCollapsed);
 
     if (!this.centered) {
       this.pan = { x: 40, y: this.contentEl.clientHeight / 2 || 200 };
@@ -137,25 +151,30 @@ export class MindmapView extends ItemView {
     const nodes = document.createElementNS(SVG_NS, "g");
     this.stage.append(edges, nodes);
 
-    for (const [n, b] of this.boxes) {
+    for (const [n, b] of boxes) {
       const parentBox = b;
-      if (!this.collapsed.has(n)) {
+      if (!isCollapsed(n)) {
         for (const c of n.children) {
-          const cb = this.boxes.get(c);
+          const cb = boxes.get(c);
           if (!cb) continue;
           const x1 = parentBox.x + parentBox.w, y1 = parentBox.y + parentBox.h / 2;
           const x2 = cb.x, y2 = cb.y + cb.h / 2, mx = (x1 + x2) / 2;
           const path = document.createElementNS(SVG_NS, "path");
           path.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
           path.addClass("mindmap-lab-edge");
+          if (marks.preview?.has(c)) path.addClass("is-preview");
           edges.appendChild(path);
         }
       }
-      nodes.appendChild(this.drawNode(n, b));
+      const g = this.drawNode(n, b, isCollapsed(n));
+      if (marks.preview?.has(n)) g.addClass("is-preview");
+      if (marks.dropNo === n) g.addClass("is-drop-no");
+      nodes.appendChild(g);
     }
+    return boxes;
   }
 
-  private drawNode(n: MindNode, b: Box): SVGGElement {
+  private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
     const g = document.createElementNS(SVG_NS, "g");
     g.addClass("mindmap-lab-node", `is-${n.kind}`);
     if (n.task === "done") g.addClass("is-done");
@@ -182,7 +201,7 @@ export class MindmapView extends ItemView {
       const c = document.createElementNS(SVG_NS, "circle");
       c.setAttribute("r", "7");
       fold.appendChild(c);
-      if (this.collapsed.has(n)) {
+      if (folded) {
         const t = document.createElementNS(SVG_NS, "text");
         t.setAttribute("text-anchor", "middle");
         t.setAttribute("dominant-baseline", "central");
@@ -360,9 +379,57 @@ export class MindmapView extends ItemView {
     const hit = this.nodeAt(e.target);
     const panFrom = { ...this.pan };
     let dragging = false;
-    let dropTarget: MindNode | null = null;
-    const dragEl = hit ? (e.target as Element).closest(".mindmap-lab-node") as SVGGElement : null;
-    const hitBox = hit ? this.boxes.get(hit)! : null;
+
+    // 拖曳期間的判定一律用「開始那一刻」的版面（drag-reorder design 決策 7）
+    const root = this.root, text = this.text, title = this.file?.basename ?? "";
+    const origBoxes = new Map(this.boxes);
+    const hitBox = hit ? origBoxes.get(hit)! : null;
+    const excluded = new Set<MindNode>();
+    if (hit) { const walk = (x: MindNode) => { excluded.add(x); x.children.forEach(walk); }; walk(hit); }
+    const srcPath = hit ? pathOf(root, hit) : null;
+    const foldKeys = this.keysOf(this.collapsed);
+
+    let current: { key: string; op: Extract<EditOp, { type: "drop" }> | null } = { key: "", op: null };
+    let floating: SVGGElement | null = null;
+
+    const toLayout = (cx: number, cy: number) => {
+      const r = this.svg.getBoundingClientRect();
+      return { x: (cx - r.left - this.pan.x) / this.zoom, y: (cy - r.top - this.pan.y) / this.zoom };
+    };
+
+    /** 被拖的節點跟著游標（半透明），畫在最上層、不擋滑鼠 */
+    const drawFloating = (dx: number, dy: number) => {
+      floating?.remove();
+      if (!hit || !hitBox) return;
+      floating = this.drawNode(hit, { ...hitBox, x: hitBox.x + dx / this.zoom, y: hitBox.y + dy / this.zoom }, false);
+      floating.addClass("is-dragging");
+      floating.style.pointerEvents = "none";
+      this.stage.appendChild(floating);
+    };
+
+    /** 依落點重畫：可放置畫「放下後的樹」，不可放置畫原圖並標紅 */
+    const update = (ev: MouseEvent) => {
+      const p = toLayout(ev.clientX, ev.clientY);
+      const t = hitTest(origBoxes, p, n => n.kind === "root", n => excluded.has(n));
+      const tPath = t ? pathOf(root, t.node) : null;
+      const key = t && tPath ? `${tPath.join(".")}|${t.position}` : "";
+      if (key === current.key) return;
+      const ok = !!(t && tPath && srcPath && dropCheck(root, srcPath, tPath, t.position));
+      const op: Extract<EditOp, { type: "drop" }> | null = ok && t && tPath && srcPath
+        ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition }
+        : null;
+      const pv = op ? previewDrop(text, title, op) : null;
+      current = { key, op: pv ? op : null };
+      if (pv) {
+        const moved = new Set<MindNode>();
+        const walk = (x: MindNode) => { moved.add(x); x.children.forEach(walk); };
+        walk(pv.moved);
+        const folded = carryOver(foldKeys, pv.root);
+        this.draw(pv.root, n => folded.has(n), { preview: moved });
+      } else {
+        this.draw(root, n => this.collapsed.has(n), { dropNo: t ? t.node : null });
+      }
+    };
 
     const move = (ev: MouseEvent) => {
       const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
@@ -370,44 +437,36 @@ export class MindmapView extends ItemView {
       dragging = true;
       if (!hit) { this.pan = { x: panFrom.x + dx, y: panFrom.y + dy }; this.applyTransform(); return; }
       if (hit.kind === "root") return;
-      // 拖曳節點：跟著游標走，底下的節點標示能不能放
-      dragEl!.setAttribute("transform", `translate(${hitBox!.x + dx / this.zoom},${hitBox!.y + dy / this.zoom})`);
-      dragEl!.addClass("is-dragging");
-      dragEl!.style.pointerEvents = "none";
-      const under = this.nodeAt(document.elementFromPoint(ev.clientX, ev.clientY));
-      this.stage.querySelectorAll(".is-drop-ok, .is-drop-no").forEach(x => x.removeClass("is-drop-ok", "is-drop-no"));
-      dropTarget = under && under !== hit ? under : null;
-      if (dropTarget) {
-        const ok = this.canDropOn(hit, dropTarget);
-        const el = [...this.stage.querySelectorAll(".mindmap-lab-node")]
-          .find(x => (x as unknown as { _node: MindNode })._node === dropTarget);
-        el?.addClass(ok ? "is-drop-ok" : "is-drop-no");
-      }
+      update(ev);
+      drawFloating(dx, dy);
     };
 
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
+      window.removeEventListener("keydown", esc, true);
+    };
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanup();
+      this.render();                                    // 取消：畫回原圖
+    };
+    const up = () => {
+      cleanup();
       if (!dragging) {
         this.select(hit);
         // 雙擊（第二下的 mousedown，detail = 2）進入改字；自己判斷，不靠 dblclick 事件
         if (hit && e.detail >= 2) this.startEdit(hit, false);
         return;
       }
-      if (hit && hit.kind !== "root") {
-        if (dropTarget && this.canDropOn(hit, dropTarget) && this.root) {
-          const path = pathOf(this.root, hit)!, target = pathOf(this.root, dropTarget)!;
-          void this.apply({ type: "drop", path, expect: hit.text, target, targetExpect: dropTarget.text });
-        } else this.render();
-      }
+      if (!hit || hit.kind === "root") return;
+      if (current.op) void this.apply(current.op);
+      else this.render();                               // 不可放置或拖到空白：畫回原圖
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
-  }
-
-  private canDropOn(n: MindNode, target: MindNode): boolean {
-    if (!this.root) return false;
-    const path = pathOf(this.root, n), tp = pathOf(this.root, target);
-    return !!path && !!tp && dropCheck(this.root, path, tp) !== null;
+    window.addEventListener("keydown", esc, true);
   }
 }

@@ -169,10 +169,10 @@ try {
   await page.mouse.down();
   await page.mouse.move(src.x + 20, src.y + 10, { steps: 5 });
   await page.mouse.move(dst.x + dst.width / 2, dst.y + dst.height / 2, { steps: 10 });
-  const okMark = await page.locator(".is-drop-ok").count();
+  const okMark = await page.locator(".mindmap-lab-node.is-preview").count() >= 1 ? 1 : 0;
   await page.mouse.up();
   await sleep(700);
-  check("拖曳中目標顯示可放置", okMark === 1);
+  check("拖曳中出現放下後的預覽", okMark === 1);
   check("拖放：待辦清單項目成為「需求」的子節點", (await read()).includes("- 需求\n  - 使用者訪談\n  - [x] 第二週\n"), await read());
 
   // 標題不能拖進清單
@@ -192,6 +192,60 @@ try {
   await page.keyboard.press("Delete");
   await sleep(600);
   check("Delete 刪除節點", !(await read()).includes("原型"), await read());
+
+  // ── drag-reorder：拖到上緣／下緣排序，放開前先預覽 ──────────────────────
+  const rectOf = async text => node(text).locator("rect").boundingBox();
+  const dragTo = async (from, to, edge, { release = true } = {}) => {
+    const a = await rectOf(from), b = await rectOf(to);
+    const ty = edge === "top" ? b.y + 3 : edge === "bottom" ? b.y + b.height - 3 : b.y + b.height / 2;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + a.width / 2 + 15, a.y + a.height / 2 + 5, { steps: 4 });
+    await page.mouse.move(b.x + b.width / 2, ty, { steps: 10 });
+    await sleep(250);
+    if (release) { await page.mouse.up(); await sleep(700); }
+  };
+  const preview = () => page.locator(".mindmap-lab-node.is-preview");
+
+  const s0 = await read();
+  // A：「設計」拖到「需求」上緣 → 放開前出現預覽且位置在需求之前，筆記未變
+  await dragTo("設計", "需求", "top", { release: false });
+  const pv = await preview().count();
+  const pvText = pv ? await preview().first().locator("text").textContent() : "";
+  const pvBox = pv ? await preview().first().locator("rect").boundingBox() : null;
+  const reqBox = await rectOf("需求");
+  check("drag-reorder：放開前出現預覽節點（預覽色）", pv >= 1 && pvText === "設計", `預覽 ${pv} 個：${pvText}`);
+  check("drag-reorder：預覽位置在目標之前", !!pvBox && pvBox.y < reqBox.y, JSON.stringify({ pvBox, reqBox }));
+  check("drag-reorder：預覽時筆記尚未改變", (await read()) === s0);
+  await page.screenshot({ path: join(SHOTS, "4-preview.png") });
+  await page.mouse.up();
+  await sleep(700);
+  check("drag-reorder：放開後插在目標之前（與預覽一致）", (await read()).startsWith("# 專案\n- 設計\n- 需求\n"), await read());
+  check("drag-reorder：放開後預覽樣式消失", (await preview().count()) === 0);
+
+  // B：「第一週」（時程底下）拖到「使用者訪談」下緣 → 插在它之後、改用它的縮排
+  await dragTo("第一週", "使用者訪談", "bottom");
+  check("drag-reorder：跨分支插在目標之後並改縮排", (await read()).includes("  - 使用者訪談\n  - [ ] 第一週\n"), await read());
+
+  // C：清單拖到標題上緣 → 不可放置、沒有預覽、放開後不變
+  const s1 = await read();
+  await dragTo("設計", "時程", "top", { release: false });
+  check("drag-reorder：清單拖到標題旁不顯示預覽並標示不可放置",
+    (await preview().count()) === 0 && (await page.locator(".is-drop-no").count()) === 1);
+  await page.mouse.up();
+  await sleep(500);
+  check("drag-reorder：不可放置時放開筆記不變", (await read()) === s1);
+
+  // D：拖到空白處 → 取消，畫面回原狀
+  const d = await rectOf("設計"), svgB = await page.locator(".mindmap-lab-svg").boundingBox();
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(d.x + 30, d.y + 30, { steps: 4 });
+  await page.mouse.move(svgB.x + svgB.width - 15, svgB.y + svgB.height - 15, { steps: 8 });
+  await sleep(200);
+  await page.mouse.up();
+  await sleep(500);
+  check("drag-reorder：拖到空白處放開＝取消", (await read()) === s1 && (await preview().count()) === 0);
 
   // 滾輪縮放與拖曳平移
   const t0 = await page.locator(".mindmap-lab-svg > g").getAttribute("transform");
