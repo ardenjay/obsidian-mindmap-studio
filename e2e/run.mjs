@@ -26,6 +26,10 @@ mkdirSync(SHOTS, { recursive: true });
 for (const f of ["main.js", "manifest.json", "styles.css"]) cpSync(f, join(VAULT, ".obsidian/plugins/mindmap-lab", f));
 writeFileSync(join(VAULT, ".obsidian/community-plugins.json"), JSON.stringify(["mindmap-lab"]));
 writeFileSync(join(VAULT, NOTE), INITIAL);
+const NOTE2 = "兩邊.md";
+// 第一層高度 A50、B20、C50、D20 → 分界在 A、B 之後：A B 在右，C D 在左
+const INITIAL2 = "- A\n  - a1\n  - a2\n- B\n- C\n  - c1\n  - c2\n- D\n";
+writeFileSync(join(VAULT, NOTE2), INITIAL2);
 writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
 
 const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
@@ -286,6 +290,69 @@ try {
   await page.screenshot({ path: join(SHOTS, "3-final.png") });
 
   console.log(`\n最後的筆記內容：\n${await read()}`);
+
+  // ── balanced-layout：第一層左右自動平衡 ──────────────────────────────────
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-lab-view")) l.detach();
+    // 剛關掉的是作用中的窗格，getLeaf() 可能回那個已關的窗格：直接用現有的 Markdown 窗格
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE2);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE2);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await sleep(500);
+  const read2 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE2);
+  const rootR = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const [ra, rb, rc, rd, rc1] = await Promise.all(["A", "B", "C", "D", "c1"].map(t => rectOf(t)));
+  check("balanced：A、B 在根右側", ra.x > rootR.x + rootR.width && rb.x > rootR.x + rootR.width);
+  check("balanced：C、D 在根左側", rc.x + rc.width < rootR.x && rd.x + rd.width < rootR.x, JSON.stringify({ rootR, rc, rd }));
+  check("balanced：左側子節點往左展開（c1 在 C 左邊）", rc1.x + rc1.width < rc.x);
+  check("balanced：整張圖水平置中", await page.evaluate(() => {
+    const svg = document.querySelector(".mindmap-lab-svg").getBoundingClientRect();
+    const rects = [...document.querySelectorAll(".mindmap-lab-node rect")].map(r => r.getBoundingClientRect());
+    const minX = Math.min(...rects.map(r => r.left)), maxX = Math.max(...rects.map(r => r.right));
+    return Math.abs((minX + maxX) / 2 - (svg.left + svg.width / 2)) < 20;
+  }));
+  const foldC = await node("C").locator(".mindmap-lab-fold circle").boundingBox();
+  check("balanced：左側節點的收合圓點畫在左邊", !!foldC && foldC.x + foldC.width <= rc.x + 1, JSON.stringify({ foldC, rc }));
+  const edgeOk = await page.evaluate(() => {
+    // 每條連線的兩端都要貼著節點：左側節點的線從父節點左緣接到子節點右緣
+    const svgEdges = [...document.querySelectorAll(".mindmap-lab-edge")];
+    return svgEdges.every(e => /^M-?[\d.]+,-?[\d.]+ C/.test(e.getAttribute("d") ?? ""));
+  });
+  const cEdgeX = await page.evaluate(() => {
+    const nodes = [...document.querySelectorAll(".mindmap-lab-node")];
+    const c = nodes.find(n => n.textContent === "C"), c1 = nodes.find(n => n.textContent === "c1");
+    const box = el => el.querySelector("rect").getBoundingClientRect();
+    const end = [...document.querySelectorAll(".mindmap-lab-edge")].map(e => e.getBoundingClientRect())
+      .find(r => Math.abs(r.left - box(c1).right) < 2 && Math.abs(r.right - box(c).left) < 2);
+    return !!end;
+  });
+  check("balanced：左側連線從父節點左緣接到子節點右緣", edgeOk && cEdgeX);
+  await page.screenshot({ path: join(SHOTS, "6-balanced.png") });
+
+  // 左側空白處：把 B 拖到 C 與 c1 之間的空白、高度在 c1 之上 → 成為 C 的第一個子節點
+  const sB = await read2();
+  const bb = await rectOf("B");
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bb.x + 20, bb.y + 15, { steps: 4 });
+  const gx = (rc1.x + rc1.width + rc.x) / 2;
+  await page.mouse.move(gx, rc1.y - 2, { steps: 12 });
+  await sleep(250);
+  check("balanced：左側空白處出現預覽", (await preview().count()) === 1 && (await read2()) === sB);
+  await page.mouse.up();
+  await sleep(700);
+  check("balanced：左側空白處放開 → 成為 C 的第一個子節點", (await read2()).includes("- C\n  - B\n  - c1\n"), await read2());
+
+  // 拖到另一側：復原後，把右側的 A 拖到左側 D 的上緣 → 筆記第一層順序變成 B C A D
+  await page.keyboard.press("Control+z");
+  await sleep(700);
+  check("balanced：復原回原狀", (await read2()) === INITIAL2, await read2());
+  await dragTo("A", "D", "top");
+  check("balanced：拖到另一側＝調整筆記中第一層的順序", (await read2()) === "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n", await read2());
 } catch (e) {
   check("執行過程沒有例外", false, e.stack ?? String(e));
 } finally {

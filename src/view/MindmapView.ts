@@ -148,7 +148,12 @@ export class MindmapView extends ItemView {
     const boxes = layout(root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, isCollapsed);
 
     if (!this.centered) {
-      this.pan = { x: 40, y: this.contentEl.clientHeight / 2 || 200 };
+      // 整張圖水平置中、根節點垂直置中（balanced-layout 決策 5）：兩側都有節點時約等於根在正中央；
+      // 只有右側時也不會把右半邊推出畫面
+      const rb = boxes.get(root)!;
+      const all = [...boxes.values()];
+      const minX = Math.min(...all.map(b => b.x)), maxX = Math.max(...all.map(b => b.x + b.w));
+      this.pan = { x: (this.contentEl.clientWidth || 800) / 2 - (minX + maxX) / 2, y: (this.contentEl.clientHeight || 400) / 2 - rb.h / 2 };
       this.centered = true;
     }
     this.applyTransform();
@@ -163,8 +168,10 @@ export class MindmapView extends ItemView {
         for (const c of n.children) {
           const cb = boxes.get(c);
           if (!cb) continue;
-          const x1 = parentBox.x + parentBox.w, y1 = parentBox.y + parentBox.h / 2;
-          const x2 = cb.x, y2 = cb.y + cb.h / 2, mx = (x1 + x2) / 2;
+          // 右側：父節點右緣 → 子節點左緣；左側：父節點左緣 → 子節點右緣
+          const left = cb.side === "left";
+          const x1 = left ? parentBox.x : parentBox.x + parentBox.w, y1 = parentBox.y + parentBox.h / 2;
+          const x2 = left ? cb.x + cb.w : cb.x, y2 = cb.y + cb.h / 2, mx = (x1 + x2) / 2;
           const path = document.createElementNS(SVG_NS, "path");
           path.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
           path.addClass("mindmap-lab-edge");
@@ -212,7 +219,8 @@ export class MindmapView extends ItemView {
       // 收合標記：圓點；收合時顯示隱藏的子節點數
       const fold = document.createElementNS(SVG_NS, "g");
       fold.addClass("mindmap-lab-fold");
-      fold.setAttribute("transform", `translate(${b.w + 8},${b.h / 2})`);
+      // 收合圓點畫在朝外的一側：右側節點在右、左側節點在左（根在右）
+      fold.setAttribute("transform", `translate(${b.side === "left" ? -8 : b.w + 8},${b.h / 2})`);
       const c = document.createElementNS(SVG_NS, "circle");
       c.setAttribute("r", "7");
       fold.appendChild(c);
