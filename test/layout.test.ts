@@ -19,10 +19,12 @@ const cy = (b: Box) => b.y + b.h / 2;
 describe("4.1 版面配置", () => {
   const { root } = parse(md("# A", "- a1", "  - x", "  - y", "  - z", "- a2", "# B", "- b1", "- b2"), "筆記");
 
-  it("每個子節點都在父節點右側，間距固定", () => {
+  it("右側的子節點在父節點右側、左側的在左側，間距固定", () => {
     const pos = layout(root, size, OPTS);
     for (const n of all(root)) for (const c of n.children) {
-      expect(pos.get(c)!.x).toBe(pos.get(n)!.x + pos.get(n)!.w + OPTS.hGap);
+      const pc = pos.get(c)!, pn = pos.get(n)!;
+      if (pc.side === "right") expect(pc.x).toBe(pn.x + pn.w + OPTS.hGap);
+      else expect(pc.x + pc.w + OPTS.hGap).toBe(pn.x);
     }
   });
 
@@ -34,18 +36,19 @@ describe("4.1 版面配置", () => {
     }
   });
 
-  it("父節點垂直置中於第一個與最後一個子節點之間", () => {
+  it("（根以外的）父節點垂直置中於第一個與最後一個子節點之間", () => {
     const pos = layout(root, size, OPTS);
-    for (const n of all(root)) if (n.children.length) {
+    for (const n of all(root)) if (n.children.length && n !== root) {
       const first = pos.get(n.children[0]!)!, last = pos.get(n.children[n.children.length - 1]!)!;
       expect(cy(pos.get(n)!)).toBeCloseTo((cy(first) + cy(last)) / 2);
     }
   });
 
-  it("兄弟依文件順序由上到下", () => {
+  it("同一側的兄弟依文件順序由上到下", () => {
     const pos = layout(root, size, OPTS);
     for (const n of all(root)) for (let i = 1; i < n.children.length; i++) {
-      expect(pos.get(n.children[i]!)!.y).toBeGreaterThan(pos.get(n.children[i - 1]!)!.y);
+      const a = pos.get(n.children[i - 1]!)!, b = pos.get(n.children[i]!)!;
+      if (a.side === b.side) expect(b.y).toBeGreaterThan(a.y);
     }
   });
 
@@ -62,5 +65,66 @@ describe("4.1 版面配置", () => {
   it("根在原點", () => {
     const pos = layout(root, size, OPTS);
     expect([pos.get(root)!.x, pos.get(root)!.y]).toEqual([0, 0]);
+  });
+});
+
+describe("balanced-layout 1.1 左右自動平衡", () => {
+  const leaf = { w: 60, h: 20 };
+  const sides = (text: string) => {
+    const { root } = parse(text, "n");
+    const pos = layout(root, () => leaf, { hGap: 40, vGap: 10 });
+    return { root, pos, side: (n: MindNode) => pos.get(n)!.side };
+  };
+
+  it("四個等高的第一層節點：前兩個右、後兩個左", () => {
+    const { root, side } = sides("- a\n- b\n- c\n- d\n");
+    expect(root.children.map(side)).toEqual(["right", "right", "left", "left"]);
+  });
+
+  it("只有一個第一層節點：全部在右側", () => {
+    const { root, pos } = sides("- a\n  - x\n  - y\n");
+    for (const b of pos.values()) expect(b.side).toBe("right");
+    expect(root.children.length).toBe(1);
+  });
+
+  it("高低不一：選總高度最接近的分界", () => {
+    // a 有三個子節點（高 80），b c d 各 20：右 a（80）對左 b+c+d（80）
+    const { root, side } = sides("- a\n  - x\n  - y\n  - z\n- b\n- c\n- d\n");
+    expect(root.children.map(side)).toEqual(["right", "left", "left", "left"]);
+  });
+
+  it("平手時右邊多一點", () => {
+    const { root, side } = sides("- a\n- b\n- c\n");
+    expect(root.children.map(side)).toEqual(["right", "right", "left"]);
+  });
+
+  it("左側子樹往左展開：孫節點在子節點左邊，子節點的子孫都標成 left", () => {
+    const { root, pos } = sides("- a\n- b\n  - b1\n  - b2\n");
+    const b = root.children[1]!;
+    expect(pos.get(b)!.side).toBe("left");
+    for (const c of b.children) {
+      expect(pos.get(c)!.side).toBe("left");
+      expect(pos.get(c)!.x + pos.get(c)!.w + 40).toBe(pos.get(b)!.x);
+    }
+    expect(pos.get(b)!.x + pos.get(b)!.w + 40).toBe(pos.get(root)!.x);
+  });
+
+  it("兩側都對根垂直置中、全圖不重疊", () => {
+    const { root, pos } = sides("- a\n  - a1\n  - a2\n- b\n- c\n  - c1\n- d\n");
+    const boxes = [...pos.values()];
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      expect(overlap(boxes[i]!, boxes[j]!)).toBe(false);
+    }
+    const rootCy = cy(pos.get(root)!);
+    for (const side of ["left", "right"] as const) {
+      const firsts = root.children.filter(c => pos.get(c)!.side === side).map(c => pos.get(c)!);
+      const top = Math.min(...firsts.map(b => b.y)), bottom = Math.max(...firsts.map(b => b.y + b.h));
+      expect(Math.abs((top + bottom) / 2 - rootCy)).toBeLessThanOrEqual(25);
+    }
+  });
+
+  it("根在原點、標成 right", () => {
+    const { root, pos } = sides("- a\n- b\n");
+    expect([pos.get(root)!.x, pos.get(root)!.y, pos.get(root)!.side]).toEqual([0, 0, "right"]);
   });
 });

@@ -1,12 +1,29 @@
 /**
- * 版面配置：根在左、子節點向右展開；兄弟由上到下不重疊；父節點垂直置中於首尾子節點之間。
+ * 版面配置：根在中間；第一層節點依筆記順序分兩組，前一組在右、後一組在左，
+ * 分界選在兩側總高度最接近處（balanced-layout design 決策 1–3）。右側往右展開、左側往左鏡像展開；
+ * 兄弟由上到下不重疊；子樹相對父節點垂直置中。
  *
  * 純函式：寬高由呼叫端量好傳進來（view 用 canvas 量字寬），這裡只算座標，所以能用固定寬高測。
  */
 import type { MindNode } from "./parse";
 
-export interface Box { x: number; y: number; w: number; h: number }
+export type Side = "left" | "right";
+export interface Box { x: number; y: number; w: number; h: number; side?: Side }
 export interface LayoutOptions { hGap: number; vGap: number }
+
+/** 讓兩側總高度最接近的分界 k（前 k 個在右）；平手取較大的 k，k 至少為 1 */
+export function balanceSplit(heights: number[], vGap: number): number {
+  const n = heights.length;
+  if (n <= 1) return n;
+  const block = (from: number, to: number) =>
+    to <= from ? 0 : heights.slice(from, to).reduce((a, b) => a + b, 0) + vGap * (to - from - 1);
+  let best = 1, bestDiff = Infinity;
+  for (let k = 1; k <= n; k++) {
+    const diff = Math.abs(block(0, k) - block(k, n));
+    if (diff <= bestDiff) { best = k; bestDiff = diff; }       // <=：平手取較大的 k（右邊多一點）
+  }
+  return best;
+}
 
 export function layout(
   root: MindNode,
@@ -29,33 +46,44 @@ export function layout(
     heights.set(n, h);
     return h;
   };
+  const blockOf = (kids: MindNode[]) =>
+    kids.reduce((sum, c) => sum + heights.get(c)!, 0) + vGap * Math.max(kids.length - 1, 0);
 
-  const place = (n: MindNode, x: number, top: number): void => {
-    const s = sizes.get(n)!;
-    const sh = heights.get(n)!;
-    const kids = visibleChildren(n);
-    if (!kids.length) {
-      pos.set(n, { x, y: top + (sh - s.h) / 2, ...s });
-      return;
-    }
-    const block = kids.reduce((sum, c) => sum + heights.get(c)!, 0) + vGap * (kids.length - 1);
-    let cursor = top + (sh - block) / 2;
-    const cx = x + s.w + hGap;
+  /** 依序疊放一組兄弟；anchor 是右側的左緣或左側的右緣 */
+  const stack = (kids: MindNode[], anchor: number, top: number, side: Side) => {
+    let cursor = top;
     for (const c of kids) {
-      place(c, cx, cursor);
+      place(c, anchor, cursor, side);
       cursor += heights.get(c)! + vGap;
     }
+  };
+
+  const place = (n: MindNode, anchor: number, top: number, side: Side): void => {
+    const s = sizes.get(n)!;
+    const sh = heights.get(n)!;
+    const x = side === "right" ? anchor : anchor - s.w;
+    const kids = visibleChildren(n);
+    if (!kids.length) {
+      pos.set(n, { x, y: top + (sh - s.h) / 2, ...s, side });
+      return;
+    }
+    const childAnchor = side === "right" ? x + s.w + hGap : x - hGap;
+    stack(kids, childAnchor, top + (sh - blockOf(kids)) / 2, side);
     const first = pos.get(kids[0]!)!, last = pos.get(kids[kids.length - 1]!)!;
     const center = (first.y + first.h / 2 + last.y + last.h / 2) / 2;
-    pos.set(n, { x, y: center - s.h / 2, ...s });
+    pos.set(n, { x, y: center - s.h / 2, ...s, side });
   };
 
   measure(root);
-  place(root, 0, 0);
+  const rs = sizes.get(root)!;
+  pos.set(root, { x: 0, y: 0, ...rs, side: "right" });
 
-  // 平移，讓根落在原點
-  const r = pos.get(root)!;
-  const dy = r.y;
-  for (const b of pos.values()) b.y -= dy;
+  // 第一層分兩側，各自以根的中線垂直置中
+  const kids = visibleChildren(root);
+  const k = balanceSplit(kids.map(c => heights.get(c)!), vGap);
+  const right = kids.slice(0, k), left = kids.slice(k);
+  const cy = rs.h / 2;
+  stack(right, rs.w + hGap, cy - blockOf(right) / 2, "right");
+  stack(left, -hGap, cy - blockOf(left) / 2, "left");
   return pos;
 }
