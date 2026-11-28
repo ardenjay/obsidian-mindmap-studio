@@ -1,8 +1,8 @@
 ## 1. 專案骨架
 
-- [ ] 1.1 `package.json`、`tsconfig.json`、`esbuild.config.mjs`、`vitest.config.ts`、`.gitignore`；`npm test` 能跑（一個 smoke 測試）
-- [ ] 1.2 `manifest.json`（id `mindmap-lab`、`isDesktopOnly: true`）、`styles.css`、空的 `src/main.ts`；`npm run build` 產出 `main.js`
-- [ ] 1.3 部署腳本 `scripts/deploy.sh`：把 `main.js`、`manifest.json`、`styles.css` 複製到 vault 的 `.obsidian/plugins/mindmap-lab/`
+- [x] 1.1 `package.json`、`tsconfig.json`、`esbuild.config.mjs`、`vitest.config.ts`、`.gitignore`；`npm test` 能跑（一個 smoke 測試）
+- [x] 1.2 `manifest.json`（id `mindmap-lab`、`isDesktopOnly: true`）、`styles.css`、空的 `src/main.ts`；`npm run build` 產出 `main.js`
+- [x] 1.3 部署腳本 `scripts/deploy.sh`：把 `main.js`、`manifest.json`、`styles.css` 複製到 vault 的 `.obsidian/plugins/mindmap-lab/`
 
 ## 2. Markdown → 樹（src/core/parse.ts）
 

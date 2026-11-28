@@ -1,0 +1,2 @@
+/* mindmap-lab：所有選擇器都掛在 .mindmap-lab 底下，不影響其他外掛 */
+.mindmap-lab { width: 100%; height: 100%; overflow: hidden; position: relative; }

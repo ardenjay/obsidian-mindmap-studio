@@ -1,0 +1,23 @@
+{
+  "name": "obsidian-mindmap-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Obsidian 心智圖外掛：標題與清單即節點，圖上編輯以最小改動寫回 Markdown",
+  "scripts": {
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "deploy": "npm run build && bash scripts/deploy.sh"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "builtin-modules": "^5.5.0",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.14.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
