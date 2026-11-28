@@ -26,7 +26,7 @@ export class MindmapSettingTab extends PluginSettingTab {
       .addDropdown(d => d.addOptions({ balanced: "Balanced (both sides)", right: "Right only" }).setValue(s.direction)
         .onChange(v => set({ direction: v as Settings["direction"] })));
     new Setting(containerEl).setName("Open in")
-      .setDesc("Where the mind map opens.")
+      .setDesc("Where the mindmap opens.")
       .addDropdown(d => d.addOptions({ split: "Split pane", tab: "New tab", current: "Current tab" }).setValue(s.openIn)
         .onChange(v => set({ openIn: v as Settings["openIn"] })));
     new Setting(containerEl).setName("Fit on open")
