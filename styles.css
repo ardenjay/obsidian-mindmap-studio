@@ -14,10 +14,11 @@
 .mindmap-lab-node.is-done text { fill: var(--text-muted); text-decoration: line-through; }
 .mindmap-lab-node.is-selected rect { stroke: var(--interactive-accent); stroke-width: 2.5; }
 .mindmap-lab-node.is-dragging { opacity: .6; }
-/* 拖曳預覽（像 GitMind）：放下後的位置先用預覽色、虛線框畫出來 */
-.mindmap-lab-node.is-preview rect { fill: var(--color-green); fill-opacity: .18; stroke: var(--color-green); stroke-width: 2; stroke-dasharray: 5 3; }
-.mindmap-lab-node.is-preview text { fill: var(--color-green); }
-.mindmap-lab-edge.is-preview { stroke: var(--color-green); stroke-dasharray: 5 3; }
+/* 拖曳預覽（照 GitMind）：目標位置只畫被拖的節點本身，淡色＋橙色框；原位置留橙色小標記 */
+.mindmap-lab-node.is-preview rect { fill: var(--background-secondary); fill-opacity: .55; stroke: var(--color-orange); stroke-width: 2; }
+.mindmap-lab-node.is-preview text { opacity: .55; }
+.mindmap-lab-node.is-preview .mindmap-lab-fold, .mindmap-lab-node.is-dragging .mindmap-lab-fold { display: none; }
+.mindmap-lab-placeholder { fill: var(--color-orange); opacity: .85; }
 .mindmap-lab-node.is-drop-no rect { stroke: var(--color-red); stroke-width: 3; stroke-dasharray: 4 3; }
 
 .mindmap-lab-fold { cursor: pointer; }

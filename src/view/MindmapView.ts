@@ -6,13 +6,13 @@
  */
 import { ItemView, Notice, TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText } from "../core/display";
-import { hitTest } from "../core/dropzone";
+import { findSlot } from "../core/dropzone";
 import { applyEdit, dropCheck, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { keyToAction, navigate, type Action } from "../core/keymap";
 import { layout, type Box } from "../core/layout";
 import { parse, type MindNode } from "../core/parse";
-import { previewDrop } from "../core/preview";
+import { previewDrop, withPlaceholder } from "../core/preview";
 import { carryOver, keyOf, pathOf } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-lab-view";
@@ -20,6 +20,8 @@ export const VIEW_TYPE = "mindmap-lab-view";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PAD_X = 10, PAD_Y = 6, H_GAP = 48, V_GAP = 12;
 const DRAG_THRESHOLD = 4;
+/** 原位置橙色小標記的大小 */
+const PLACEHOLDER = { w: 36, h: 14 };
 
 interface ViewState { file?: string }
 
@@ -120,7 +122,11 @@ export class MindmapView extends ItemView {
     return box + (displayText(n.text) || " ");
   }
 
+  /** 預覽樹裡的佔位節點（原位置的橙色小標記） */
+  private placeholder: MindNode | null = null;
+
   private measure(n: MindNode): { w: number; h: number } {
+    if (n === this.placeholder) return PLACEHOLDER;
     const style = getComputedStyle(this.contentEl);
     const size = n.kind === "root" ? 18 : n.kind === "heading" ? 15 : 14;
     this.measureCtx.font = `${n.kind === "list" ? 400 : 600} ${size}px ${style.fontFamily}`;
@@ -165,6 +171,15 @@ export class MindmapView extends ItemView {
           if (marks.preview?.has(c)) path.addClass("is-preview");
           edges.appendChild(path);
         }
+      }
+      if (n === this.placeholder) {
+        const bar = document.createElementNS(SVG_NS, "rect");
+        bar.setAttribute("x", String(b.x)); bar.setAttribute("y", String(b.y));
+        bar.setAttribute("width", String(b.w)); bar.setAttribute("height", String(b.h));
+        bar.setAttribute("rx", "3");
+        bar.addClass("mindmap-lab-placeholder");
+        nodes.appendChild(bar);
+        continue;
       }
       const g = this.drawNode(n, b, isCollapsed(n));
       if (marks.preview?.has(n)) g.addClass("is-preview");
@@ -410,7 +425,10 @@ export class MindmapView extends ItemView {
     /** 依落點重畫：可放置畫「放下後的樹」，不可放置畫原圖並標紅 */
     const update = (ev: MouseEvent) => {
       const p = toLayout(ev.clientX, ev.clientY);
-      const t = hitTest(origBoxes, p, n => n.kind === "root", n => excluded.has(n));
+      const t = findSlot(root, origBoxes, p, {
+        excluded: n => excluded.has(n), isCollapsed: n => this.collapsed.has(n),
+        dragKind: hit!.kind === "heading" ? "heading" : "list", maxReach: H_GAP * 3,
+      });
       const tPath = t ? pathOf(root, t.node) : null;
       const key = t && tPath ? `${tPath.join(".")}|${t.position}` : "";
       if (key === current.key) return;
@@ -421,12 +439,12 @@ export class MindmapView extends ItemView {
       const pv = op ? previewDrop(text, title, op) : null;
       current = { key, op: pv ? op : null };
       if (pv) {
-        const moved = new Set<MindNode>();
-        const walk = (x: MindNode) => { moved.add(x); x.children.forEach(walk); };
-        walk(pv.moved);
+        // 照 GitMind：目標位置只畫被拖的節點本身（視為收合），原位置留橙色小標記
         const folded = carryOver(foldKeys, pv.root);
-        this.draw(pv.root, n => folded.has(n), { preview: moved });
+        this.placeholder = srcPath ? withPlaceholder(pv.root, root, srcPath, pv.moved) : null;
+        this.draw(pv.root, n => n === pv.moved || folded.has(n), { preview: new Set([pv.moved]) });
       } else {
+        this.placeholder = null;
         this.draw(root, n => this.collapsed.has(n), { dropNo: t ? t.node : null });
       }
     };
@@ -442,6 +460,7 @@ export class MindmapView extends ItemView {
     };
 
     const cleanup = () => {
+      this.placeholder = null;
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       window.removeEventListener("keydown", esc, true);

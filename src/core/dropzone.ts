@@ -6,6 +6,7 @@
  */
 import type { DropPosition } from "./edit";
 import type { Box } from "./layout";
+import type { MindNode } from "./parse";
 
 /** 上 30% → before、下 30% → after、中間 → inside；根節點只能 inside */
 export function dropZone(box: Box, y: number, isRoot: boolean): DropPosition {
@@ -26,4 +27,56 @@ export function hitTest<N>(
     }
   }
   return null;
+}
+
+
+export interface SlotOptions {
+  /** 被拖的節點與其子樹：不當目標也不當父節點 */
+  excluded: (n: MindNode) => boolean;
+  isCollapsed: (n: MindNode) => boolean;
+  /** 被拖節點的種類：決定插入位置要跳過哪種子節點 */
+  dragKind: "list" | "heading";
+  /** 游標與左側父節點的最大水平距離（版面座標） */
+  maxReach: number;
+}
+
+/**
+ * 落點判定（drag-reorder design 決策 8）：游標在節點上照上／中／下區段；
+ * 在空白處則以左側最近的節點當父節點、以高度決定插在哪兩個子節點之間。
+ */
+export function findSlot(
+  root: MindNode, boxes: Map<MindNode, Box>, p: { x: number; y: number }, o: SlotOptions,
+): { node: MindNode; position: DropPosition } | null {
+  const over = hitTest(boxes, p, n => n === root, o.excluded);
+  if (over) return over;
+
+  const kidsOf = (n: MindNode) =>
+    o.isCollapsed(n) ? [] : n.children.filter(c => !o.excluded(c) && boxes.has(c));
+
+  let best: { n: MindNode; score: number } | null = null;
+  for (const [n, b] of boxes) {
+    if (o.excluded(n)) continue;
+    const gap = p.x - (b.x + b.w);
+    if (gap < 0 || gap > o.maxReach) continue;
+    // 父節點的「帶狀範圍」：自己與可見子節點的上下界
+    let top = b.y, bottom = b.y + b.h;
+    for (const c of kidsOf(n)) { const cb = boxes.get(c)!; top = Math.min(top, cb.y); bottom = Math.max(bottom, cb.y + cb.h); }
+    const dy = p.y < top ? top - p.y : p.y > bottom ? p.y - bottom : 0;
+    const score = gap + dy * 2;                    // 垂直偏離比水平距離更不像「要放這裡」
+    if (!best || score < best.score) best = { n, score };
+  }
+  if (!best) return null;
+
+  const parent = best.n;
+  if (o.dragKind === "heading" && parent.kind === "list") return null;     // 標題不進清單
+  const kids = kidsOf(parent);
+  const center = (c: MindNode) => { const cb = boxes.get(c)!; return cb.y + cb.h / 2; };
+  let k = kids.findIndex(c => center(c) > p.y);
+  if (k < 0) return { node: parent, position: "inside" };
+  if (o.dragKind === "list") {
+    // 清單插到標題前面會被收進上一個章節：改成接在父節點的清單項目之後
+    return kids[k]!.kind === "list" ? { node: kids[k]!, position: "before" } : { node: parent, position: "inside" };
+  }
+  while (k < kids.length && kids[k]!.kind !== "heading") k++;
+  return k < kids.length ? { node: kids[k]!, position: "before" } : { node: parent, position: "inside" };
 }

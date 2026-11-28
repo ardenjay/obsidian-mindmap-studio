@@ -247,6 +247,34 @@ try {
   await sleep(500);
   check("drag-reorder：拖到空白處放開＝取消", (await read()) === s1 && (await preview().count()) === 0);
 
+  // ── 照 GitMind 影片：空白處落點、預覽不含子節點、原位置橙色標記 ──────────
+  // E：拖「需求」（有子節點）到「設計」上緣但不放開 → 預覽只有節點本身、原位置有橙色標記；Esc 取消
+  const s2 = await read();
+  await dragTo("需求", "設計", "top", { release: false });
+  check("GitMind：預覽只畫被拖節點本身，不畫它的子節點", (await preview().count()) === 1 && (await node("使用者訪談").count()) === 0,
+    `預覽 ${await preview().count()}、使用者訪談 ${await node("使用者訪談").count()}`);
+  check("GitMind：原位置顯示橙色小標記", (await page.locator(".mindmap-lab-placeholder").count()) === 1);
+  await page.screenshot({ path: join(SHOTS, "5-gitmind-preview.png") });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await sleep(500);
+  check("GitMind：Esc 取消後筆記不變、子節點與畫面恢復",
+    (await read()) === s2 && (await node("使用者訪談").count()) === 1 && (await page.locator(".mindmap-lab-placeholder").count()) === 0);
+
+  // F：把「設計」拖到「需求」右側、它的子節點左方的空白處（高度在第一個子節點之上）→ 成為需求的第一個子節點
+  const req = await rectOf("需求"), kid = await rectOf("使用者訪談"), dsn = await rectOf("設計");
+  await page.mouse.move(dsn.x + dsn.width / 2, dsn.y + dsn.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dsn.x + 30, dsn.y + 20, { steps: 4 });
+  const gapX = (req.x + req.width + kid.x) / 2;
+  await page.mouse.move(gapX, kid.y - 2, { steps: 10 });
+  await sleep(250);
+  const onEmpty = await page.evaluate(([x, y]) => !document.elementFromPoint(x, y)?.closest(".mindmap-lab-node"), [gapX, kid.y - 2]);
+  check("GitMind：游標在空白處（不在任何節點上）也出現預覽", onEmpty && (await preview().count()) === 1);
+  await page.mouse.up();
+  await sleep(700);
+  check("GitMind：空白處放開 → 插在該父節點對應的子節點之間", (await read()).includes("- 需求\n  - 設計\n  - 使用者訪談\n"), await read());
+
   // 滾輪縮放與拖曳平移
   const t0 = await page.locator(".mindmap-lab-svg > g").getAttribute("transform");
   const box = await page.locator(".mindmap-lab-svg").boundingBox();

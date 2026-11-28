@@ -29,3 +29,33 @@ describe("drag-reorder 3.1 預覽放下後的結果", () => {
     expect(previewDrop(t, "n", { ...op, expect: "不是c" })).toBeNull();
   });
 });
+
+import { withPlaceholder } from "../src/core/preview";
+
+describe("drag-reorder 5.3 原位置的佔位節點", () => {
+  it("在原父節點、原索引插入佔位節點", () => {
+    const t = md("- TSMC", "  - SW", "- FW", "  - Flash", "- Camera");
+    const old = parse(t, "Parts").root;
+    const op: Extract<EditOp, { type: "drop" }> = { type: "drop", path: [1], expect: "FW", target: [0, 0], targetExpect: "SW", position: "before" };
+    const pv = previewDrop(t, "Parts", op)!;
+    const r = withPlaceholder(pv.root, old, [1], pv.moved);
+    expect(r).not.toBeNull();
+    expect(pv.root.children.map(c => (c === r ? "▮" : c.text))).toEqual(["TSMC", "▮", "Camera"]);
+    expect(pv.root.children[0]!.children.map(c => c.text)).toEqual(["FW", "SW"]);
+  });
+
+  it("搬到同一個父節點的更前面時，佔位節點排在它後面的原位置", () => {
+    const t = md("- a", "- b", "- c");
+    const old = parse(t, "n").root;
+    const op: Extract<EditOp, { type: "drop" }> = { type: "drop", path: [2], expect: "c", target: [0], targetExpect: "a", position: "before" };
+    const pv = previewDrop(t, "n", op)!;
+    const r = withPlaceholder(pv.root, old, [2], pv.moved);
+    expect(pv.root.children.map(c => (c === r ? "▮" : c.text))).toEqual(["c", "a", "b", "▮"]);
+  });
+
+  it("找不回原父節點時不插、回 null", () => {
+    const old = parse(md("- a", "  - x"), "n").root;
+    const unrelated = parse(md("- 別的"), "n").root;
+    expect(withPlaceholder(unrelated, old, [0, 0], unrelated.children[0]!)).toBeNull();
+  });
+});
