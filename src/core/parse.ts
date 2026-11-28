@@ -23,6 +23,13 @@ export interface MindNode {
   bodyEnd: number;
   /** 整個子樹的結尾（不含） */
   end: number;
+  /** 節點行中文字之前的部分（縮排、井號或清單符號、待辦框、空白）；根為空字串 */
+  prefix: string;
+  /** 節點行中文字之後、換行之前的部分（行尾空白） */
+  suffix: string;
+  /** 清單項目的縮排字串與符號（如 "  "、"-"、"1."）；其他種類為空字串 */
+  indent: string;
+  bullet: string;
   children: MindNode[];
 }
 
@@ -66,7 +73,18 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0, children: [] };
+  return { kind, text, level, line, task, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+           prefix: "", suffix: "", indent: "", bullet: "", children: [] };
+}
+
+/** 依「行」與「行尾那段原始文字」切出 prefix／文字／suffix */
+function split(n: MindNode, line: string, tail: string): void {
+  const lead = /^\s*/.exec(tail)![0].length;
+  const text = tail.trim();
+  const start = line.length - tail.length + lead;
+  n.text = text;
+  n.prefix = line.slice(0, start);
+  n.suffix = line.slice(start + text.length);
 }
 
 export function parse(text: string, title: string): ParsedNote {
@@ -108,7 +126,8 @@ export function parse(text: string, title: string): ParsedNote {
     if ((m = HEADING.exec(line))) {
       const level = m[1]!.length;
       while (headings.length && headings[headings.length - 1]!.level >= level) headings.pop();
-      const n = node("heading", m[2]!.trim(), level, i, null);
+      const n = node("heading", "", level, i, null);
+      split(n, line, m[2]!);
       container().children.push(n);
       headings.push(n);
       order.push(n);
@@ -121,7 +140,10 @@ export function parse(text: string, title: string): ParsedNote {
       while (lists.length && lists[lists.length - 1]!.level >= level) lists.pop();
       const box = m[4];
       const task = box === undefined ? null : box === " " ? "todo" : "done";
-      const n = node("list", (m[5] ?? "").trim(), level, i, task);
+      const n = node("list", "", level, i, task);
+      split(n, line, m[5] ?? "");
+      n.indent = m[1]!;
+      n.bullet = m[2]!;
       (lists[lists.length - 1] ?? container()).children.push(n);
       lists.push(n);
       order.push(n);
