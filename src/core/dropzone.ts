@@ -50,15 +50,22 @@ export function findSlot(
   const over = hitTest(boxes, p, n => n === root, o.excluded);
   if (over) return over;
 
-  const kidsOf = (n: MindNode) =>
-    o.isCollapsed(n) ? [] : n.children.filter(c => !o.excluded(c) && boxes.has(c));
+  const rootBox = boxes.get(root);
+  /** 游標在根的哪一側；根的子節點只看那一側（balanced-layout 決策 4） */
+  const cursorSide = rootBox && p.x < rootBox.x + rootBox.w / 2 ? "left" : "right";
+  const kidsOf = (n: MindNode) => {
+    if (o.isCollapsed(n)) return [];
+    const kids = n.children.filter(c => !o.excluded(c) && boxes.has(c));
+    return n === root ? kids.filter(c => (boxes.get(c)!.side ?? "right") === cursorSide) : kids;
+  };
 
   let best: { n: MindNode; score: number } | null = null;
   for (const [n, b] of boxes) {
     if (o.excluded(n)) continue;
-    const gap = p.x - (b.x + b.w);
+    // 右側節點往右長、左側往左長：父節點要在游標的「內側」（根兩邊都可）
+    const side = n === root ? cursorSide : (b.side ?? "right");
+    const gap = side === "right" ? p.x - (b.x + b.w) : b.x - p.x;
     if (gap < 0 || gap > o.maxReach) continue;
-    // 父節點的「帶狀範圍」：自己與可見子節點的上下界
     let top = b.y, bottom = b.y + b.h;
     for (const c of kidsOf(n)) { const cb = boxes.get(c)!; top = Math.min(top, cb.y); bottom = Math.max(bottom, cb.y + cb.h); }
     const dy = p.y < top ? top - p.y : p.y > bottom ? p.y - bottom : 0;
@@ -69,9 +76,15 @@ export function findSlot(
 
   const parent = best.n;
   if (o.dragKind === "heading" && parent.kind === "list") return null;     // 標題不進清單
-  const kids = kidsOf(parent);
+  let kids = kidsOf(parent);
   const center = (c: MindNode) => { const cb = boxes.get(c)!; return cb.y + cb.h / 2; };
   let k = kids.findIndex(c => center(c) > p.y);
+  if (k < 0 && parent === root && cursorSide === "right") {
+    // 超過右側最後一個：插在左側第一個之前（分界處），沒有左側就成為最後一個子節點
+    const all = root.children.filter(c => !o.excluded(c) && boxes.has(c));
+    const firstLeft = all.findIndex(c => boxes.get(c)!.side === "left");
+    if (firstLeft >= 0) { kids = all; k = firstLeft; }
+  }
   if (k < 0) return { node: parent, position: "inside" };
   if (o.dragKind === "list") {
     // 清單插到標題前面會被收進上一個章節：改成接在父節點的清單項目之後

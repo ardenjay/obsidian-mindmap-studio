@@ -42,42 +42,60 @@ import { findSlot } from "../src/core/dropzone";
 import { layout as lay } from "../src/core/layout";
 import { parse as P, type MindNode } from "../src/core/parse";
 
-describe("drag-reorder 5.1 findSlot：空白處也能判定落點", () => {
-  // 根 → TSMC（子：SW、HW）、Camera、FW（被拖的）
-  const { root } = P("- TSMC\n  - SW\n  - HW\n- Camera\n- FW\n  - Flash\n", "Parts");
-  const boxes = lay(root, n => ({ w: 60, h: 20 }), { hGap: 40, vGap: 10 });
+describe("drag-reorder 5.1 ＋ balanced-layout 2.1 findSlot", () => {
+  // 第一層：TSMC（高 50）在右；Camera（高 50）、FW（被拖的）在左
+  const { root } = P("- TSMC\n  - SW\n  - HW\n- Camera\n  - C1\n  - C2\n- FW\n  - Flash\n", "Parts");
+  const boxes = lay(root, () => ({ w: 60, h: 20 }), { hGap: 40, vGap: 10 });
   const [tsmc, camera, fw] = root.children as [MindNode, MindNode, MindNode];
   const [sw, hw] = tsmc.children as [MindNode, MindNode];
+  const [c1, c2] = camera.children as [MindNode, MindNode];
   const excluded = new Set<MindNode>([fw, fw.children[0]!]);
   const opts = { excluded: (n: MindNode) => excluded.has(n), isCollapsed: () => false, dragKind: "list" as const, maxReach: 120 };
   const b = (n: MindNode) => boxes.get(n)!;
 
-  it("游標在節點上：照上／中／下區段", () => {
+  it("版面前提：TSMC 在右，Camera 與 FW 在左", () => {
+    expect([b(tsmc).side, b(camera).side, b(fw).side]).toEqual(["right", "left", "left"]);
+  });
+
+  it("游標在節點上：照上／中／下區段（左側也一樣）", () => {
     expect(findSlot(root, boxes, { x: b(camera).x + 5, y: b(camera).y + 1 }, opts)).toEqual({ node: camera, position: "before" });
     expect(findSlot(root, boxes, { x: b(camera).x + 5, y: b(camera).y + 10 }, opts)).toEqual({ node: camera, position: "inside" });
   });
 
-  it("空白處：左側最近的節點當父節點，依高度插在子節點之間（影片的情境）", () => {
-    // 在 TSMC 右側、SW 左方的空白，高度在 SW 之上 → 插在 SW 之前
-    const p = { x: b(sw).x - 10, y: b(sw).y - 4 };
-    expect(findSlot(root, boxes, p, opts)).toEqual({ node: sw, position: "before" });
-    // 高度在 SW 與 HW 之間 → 插在 HW 之前
+  it("右側空白處：左側最近的節點當父節點，依高度插在子節點之間（影片的情境）", () => {
+    expect(findSlot(root, boxes, { x: b(sw).x - 10, y: b(sw).y - 4 }, opts)).toEqual({ node: sw, position: "before" });
     expect(findSlot(root, boxes, { x: b(sw).x - 10, y: (b(sw).y + b(sw).h + b(hw).y) / 2 + 3 }, opts)).toEqual({ node: hw, position: "before" });
-    // 高度在最後一個子節點之下 → 成為 TSMC 的最後一個子節點
     expect(findSlot(root, boxes, { x: b(sw).x - 10, y: b(hw).y + b(hw).h + 2 }, opts)).toEqual({ node: tsmc, position: "inside" });
   });
 
-  it("沒有子節點的節點右側空白 → 成為它的子節點", () => {
-    expect(findSlot(root, boxes, { x: b(camera).x + b(camera).w + 15, y: b(camera).y + 10 }, opts)).toEqual({ node: camera, position: "inside" });
+  it("左側空白處：右側最近的節點當父節點", () => {
+    const gapX = (b(c1).x + b(c1).w + b(camera).x) / 2;
+    expect(findSlot(root, boxes, { x: gapX, y: b(c1).y - 4 }, opts)).toEqual({ node: c1, position: "before" });
+    expect(findSlot(root, boxes, { x: gapX, y: b(c2).y + b(c2).h + 2 }, opts)).toEqual({ node: camera, position: "inside" });
   });
 
-  it("左側太遠沒有節點 → null", () => {
+  it("葉節點朝外一側的空白 → 成為它的子節點（右側往右、左側往左）", () => {
+    expect(findSlot(root, boxes, { x: b(sw).x + b(sw).w + 15, y: b(sw).y + 10 }, opts)).toEqual({ node: sw, position: "inside" });
+    expect(findSlot(root, boxes, { x: b(c1).x - 15, y: b(c1).y + 10 }, opts)).toEqual({ node: c1, position: "inside" });
+  });
+
+  it("根的右側：超過右側最後一個 → 插在左側第一個之前（分界處）", () => {
+    const p = { x: b(root).x + b(root).w + 15, y: b(tsmc).y + b(tsmc).h + 30 };
+    expect(findSlot(root, boxes, p, opts)).toEqual({ node: camera, position: "before" });
+  });
+
+  it("根的左側：只看左側的第一層；超過最後一個 → 成為根的最後一個子節點", () => {
+    expect(findSlot(root, boxes, { x: b(root).x - 15, y: b(camera).y - 5 }, opts)).toEqual({ node: camera, position: "before" });
+    expect(findSlot(root, boxes, { x: b(root).x - 15, y: b(camera).y + 200 }, opts)?.node).toBe(root);
+  });
+
+  it("兩側太遠都沒有節點 → null", () => {
     expect(findSlot(root, boxes, { x: b(sw).x + b(sw).w + 500, y: b(sw).y }, opts)).toBeNull();
-    expect(findSlot(root, boxes, { x: b(root).x - 30, y: b(root).y }, opts)).toBeNull();
+    expect(findSlot(root, boxes, { x: b(c1).x - 500, y: b(c1).y }, opts)).toBeNull();
   });
 
   it("被拖的子樹不當目標、也不當父節點", () => {
-    const p = { x: b(fw).x + b(fw).w + 10, y: b(fw).y + 10 };
+    const p = { x: b(fw).x - 10, y: b(fw).y + 10 };
     const r = findSlot(root, boxes, p, opts);
     expect(r?.node === fw || r?.node === fw.children[0]).toBe(false);
   });
