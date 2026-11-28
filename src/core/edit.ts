@@ -269,10 +269,10 @@ const headingsIn = (n: MindNode): MindNode[] => {
   return out;
 };
 
-/** 拖到 target 時標題要變成的層級差；不允許時回 null */
-function dropAllowed(note: ParsedNote, path: Path, target: Path): { n: MindNode; t: MindNode; delta: number } | null {
+/** 拖到 target 時標題要變成的層級差；不允許時回 null。只看樹，拖曳中的畫面也直接用它 */
+export function dropCheck(root: MindNode, path: Path, target: Path): { n: MindNode; t: MindNode; delta: number } | null {
   if (!path.length) return null;
-  const n = nodeAt(note.root, path), t = nodeAt(note.root, target);
+  const n = nodeAt(root, path), t = nodeAt(root, target);
   if (!n || !t) return null;
   if (target.length >= path.length && path.every((x, i) => target[i] === x)) return null;   // 自己或子孫
   if (n.kind === "heading" && t.kind === "list") return null;                              // 標題不進清單
@@ -284,11 +284,11 @@ function dropAllowed(note: ParsedNote, path: Path, target: Path): { n: MindNode;
 
 /** 給畫面用：拖曳中判斷能不能放 */
 export function canDrop(text: string, path: Path, target: Path): boolean {
-  return dropAllowed(parse(text, ""), path, target) !== null;
+  return dropCheck(parse(text, "").root, path, target) !== null;
 }
 
 function dropInto(note: ParsedNote, path: Path, target: Path): EditResult {
-  const ok = dropAllowed(note, path, target);
+  const ok = dropCheck(note.root, path, target);
   if (!ok) return fail("invalid");
   const { n, t, delta } = ok;
   const { lines, root } = note;
