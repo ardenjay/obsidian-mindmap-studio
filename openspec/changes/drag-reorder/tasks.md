@@ -8,16 +8,16 @@
 
 ## 2. 落點判定（src/core/dropzone.ts）
 
-- [ ] 2.1 先寫失敗測試：游標在外框上 30%／中 40%／下 30% 對應 before／inside／after；根節點只有 inside
-- [ ] 2.2 實作 `dropZone`
+- [x] 2.1 先寫失敗測試：游標在外框上 30%／中 40%／下 30% 對應 before／inside／after；根節點只有 inside
+- [x] 2.2 實作 `dropZone`
 
-- [ ] 2.3 先寫失敗測試：`hitTest(外框, 游標)` 以原版面判定目標與區段，游標不在任何節點上回 null
-- [ ] 2.4 實作 `hitTest`
+- [x] 2.3 先寫失敗測試：`hitTest(外框, 游標)` 以原版面判定目標與區段，游標不在任何節點上回 null
+- [x] 2.4 實作 `hitTest`
 
 ## 3. 預覽（src/core/preview.ts）
 
-- [ ] 3.1 先寫失敗測試：`previewDrop(原文, 操作)` 回傳放下後的樹與被拖節點在新樹中的位置；不可放置回 null；預覽的樹與實際寫回後重新剖析的樹相同
-- [ ] 3.2 實作 `previewDrop`
+- [x] 3.1 先寫失敗測試：`previewDrop(原文, 操作)` 回傳放下後的樹與被拖節點在新樹中的位置；不可放置回 null；預覽的樹與實際寫回後重新剖析的樹相同
+- [x] 3.2 實作 `previewDrop`
 
 ## 4. 畫面（src/view/MindmapView.ts、styles.css）
 
