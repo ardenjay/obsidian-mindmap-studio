@@ -3,7 +3,7 @@
   "name": "Mindmap Studio",
   "version": "0.2.0",
   "minAppVersion": "1.5.0",
-  "description": "Turn your note's headings and lists into an editable mind map. Edit and drag nodes; changes write back to Markdown.",
+  "description": "Editable mind maps from your notes' headings and lists.",
   "author": "jay",
   "isDesktopOnly": true
 }

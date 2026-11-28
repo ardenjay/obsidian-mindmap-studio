@@ -9,9 +9,9 @@ describe("名稱與說明（settings 1.1）", () => {
     expect(["obsidian-enhancing-mindmap", "obsidian-mindmap-nextgen"]).not.toContain(manifest.id);
   });
 
-  it("說明是簡短英文：提到心智圖、拖曳、寫回 Markdown，不超過 120 字元", () => {
-    for (const word of ["mind map", "drag", "Markdown"]) expect(manifest.description).toContain(word);
-    expect(manifest.description.length).toBeLessThanOrEqual(120);
+  it("說明是使用者選定的簡短英文（A 案），不超過 60 字元", () => {
+    expect(manifest.description).toBe("Editable mind maps from your notes' headings and lists.");
+    expect(manifest.description.length).toBeLessThanOrEqual(60);
     expect(/[\u4e00-\u9fff]/.test(manifest.description)).toBe(false);
   });
 });
