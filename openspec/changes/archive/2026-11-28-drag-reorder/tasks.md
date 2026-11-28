@@ -35,4 +35,4 @@
 
 ## 6. 上線
 
-- [ ] 6.1 部署到 vault，請使用者在 Obsidian 確認
+- [x] 6.1 部署到 vault，請使用者在 Obsidian 確認
