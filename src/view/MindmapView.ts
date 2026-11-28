@@ -16,7 +16,7 @@ import { previewDrop, withPlaceholder } from "../core/preview";
 import { readSides, type Sides } from "../core/sides";
 import { carryOver, keyOf, pathOf } from "../core/state";
 
-export const VIEW_TYPE = "mindmap-lab-view";
+export const VIEW_TYPE = "mindmap-studio-view";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const H_GAP = 40, V_GAP = 10;
@@ -81,10 +81,10 @@ export class MindmapView extends ItemView {
   async onOpen(): Promise<void> {
     const el = this.contentEl;
     el.empty();
-    el.addClass("mindmap-lab");
+    el.addClass("mindmap-studio");
     el.tabIndex = 0;
     this.svg = document.createElementNS(SVG_NS, "svg");
-    this.svg.addClass("mindmap-lab-svg");
+    this.svg.addClass("mindmap-studio-svg");
     this.stage = document.createElementNS(SVG_NS, "g");
     this.svg.appendChild(this.stage);
     el.appendChild(this.svg);
@@ -200,7 +200,7 @@ export class MindmapView extends ItemView {
           const x2 = left ? cb.x + cb.w : cb.x, y2 = cb.y + cb.h / 2, mx = (x1 + x2) / 2;
           const path = document.createElementNS(SVG_NS, "path");
           path.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
-          path.addClass("mindmap-lab-edge");
+          path.addClass("mindmap-studio-edge");
           if (this.depth.get(c) === 1) path.addClass("is-d1");
           if (marks.preview?.has(c)) path.addClass("is-preview");
           edges.appendChild(path);
@@ -211,7 +211,7 @@ export class MindmapView extends ItemView {
         bar.setAttribute("x", String(b.x)); bar.setAttribute("y", String(b.y));
         bar.setAttribute("width", String(b.w)); bar.setAttribute("height", String(b.h));
         bar.setAttribute("rx", "3");
-        bar.addClass("mindmap-lab-placeholder");
+        bar.addClass("mindmap-studio-placeholder");
         nodes.appendChild(bar);
         continue;
       }
@@ -226,7 +226,7 @@ export class MindmapView extends ItemView {
   private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
     const g = document.createElementNS(SVG_NS, "g");
     const tier = this.tierOf(n), t = TIERS[tier];
-    g.addClass("mindmap-lab-node", `is-${n.kind}`, `is-${tier === "root" ? "root-tier" : tier}`);
+    g.addClass("mindmap-studio-node", `is-${n.kind}`, `is-${tier === "root" ? "root-tier" : tier}`);
     if (n.task === "done") g.addClass("is-done");
     if (n === this.selected) g.addClass("is-selected");
     g.setAttribute("transform", `translate(${b.x},${b.y})`);
@@ -246,7 +246,7 @@ export class MindmapView extends ItemView {
     if (n.children.length) {
       // 收合標記：圓點；收合時顯示隱藏的子節點數
       const fold = document.createElementNS(SVG_NS, "g");
-      fold.addClass("mindmap-lab-fold");
+      fold.addClass("mindmap-studio-fold");
       // 收合圓點畫在朝外的一側：右側節點在右、左側節點在左（根在右）
       fold.setAttribute("transform", `translate(${b.side === "left" ? -8 : b.w + 8},${b.h / 2})`);
       const c = document.createElementNS(SVG_NS, "circle");
@@ -279,7 +279,7 @@ export class MindmapView extends ItemView {
    */
   private select(n: MindNode | null): void {
     this.selected = n;
-    for (const el of Array.from(this.stage.querySelectorAll(".mindmap-lab-node"))) {
+    for (const el of Array.from(this.stage.querySelectorAll(".mindmap-studio-node"))) {
       el.toggleClass("is-selected", (el as unknown as { _node: MindNode })._node === n);
     }
     this.contentEl.focus();
@@ -297,7 +297,7 @@ export class MindmapView extends ItemView {
     const b = this.boxes.get(n);
     if (!b) return;
     this.input?.remove();
-    const input = this.contentEl.createEl("input", { cls: "mindmap-lab-input", type: "text", value: n.text });
+    const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input", type: "text", value: n.text });
     input.style.left = `${this.pan.x + b.x * this.zoom}px`;
     input.style.top = `${this.pan.y + b.y * this.zoom}px`;
     input.style.minWidth = `${Math.max(b.w * this.zoom, 160)}px`;
@@ -420,7 +420,7 @@ export class MindmapView extends ItemView {
   }
 
   private nodeAt(target: EventTarget | null): MindNode | null {
-    const g = (target as Element | null)?.closest?.(".mindmap-lab-node");
+    const g = (target as Element | null)?.closest?.(".mindmap-studio-node");
     return g ? (g as unknown as { _node: MindNode })._node : null;
   }
 

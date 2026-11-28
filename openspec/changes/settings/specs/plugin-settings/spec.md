@@ -2,7 +2,7 @@
 
 ### Requirement: 名稱與說明
 
-外掛 SHALL 以「Mindmap Studio」為顯示名稱，說明 SHALL 概述：標題與清單畫成心智圖、左右平衡展開、圖上編輯（改字、新增、刪除、拖曳排序與換邊）、以最小改動寫回 Markdown。外掛 id SHALL 維持 `mindmap-lab`。
+外掛 SHALL 以「Mindmap Studio」為顯示名稱，說明 SHALL 概述：標題與清單畫成心智圖、左右平衡展開、圖上編輯（改字、新增、刪除、拖曳排序與換邊）、以最小改動寫回 Markdown。外掛 id SHALL 為 `mindmap-studio`。
 
 #### Scenario: 外掛清單
 

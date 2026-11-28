@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-mindmap-lab",
+  "name": "obsidian-mindmap-studio",
   "version": "0.1.0",
   "private": true,
   "description": "Obsidian 心智圖外掛：標題與清單即節點，圖上編輯以最小改動寫回 Markdown",

@@ -14,6 +14,8 @@
 **3. 主題以 class 切換**：`.mindmap-lab.mm-theme-business|accent|colorful`。彩色分支：view 為每個第一層分支標 `mm-branch-0…5`（依分支序號循環），CSS 依分支給卡片與連線顏色。
 **4. 只往右**：版面不分左右（所有第一層在右）；不讀 frontmatter 固定、拖曳不帶 side／freeze，因此不會寫 frontmatter。
 **5. 即時套用**：設定變更時儲存並呼叫所有開啟中的 `MindmapView.refreshSettings()`，重新排版重畫（並重新自動縮放）。
+**7. id 改為 `mindmap-studio`**：manifest id、view type `mindmap-studio-view`、指令 `mindmap-studio:open-current-note`、CSS 前綴 `mindmap-studio`、部署到 `.obsidian/plugins/mindmap-studio/`。舊資料夾 `mindmap-lab` 不自動刪，待使用者在 Obsidian 啟用新版後再移除，避免兩者同時載入或中途沒有外掛可用。
+
 **6. 開啟位置**：split → `getLeaf("split","vertical")`；tab → `getLeaf("tab")`；current → `getLeaf(false)`（取代目前分頁）。同一篇已有 view 時仍切過去（不變）。
 
 ## Risks / Trade-offs

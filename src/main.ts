@@ -5,7 +5,7 @@ export default class MindmapLabPlugin extends Plugin {
   async onload(): Promise<void> {
     this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf));
 
-    // 指令 id 由 Obsidian 自動加上外掛 id 前綴（mindmap-lab:open-current-note），不會跟其他心智圖外掛撞名
+    // 指令 id 由 Obsidian 自動加上外掛 id 前綴（mindmap-studio:open-current-note），不會跟其他心智圖外掛撞名
     this.addCommand({
       id: "open-current-note",
       name: "以心智圖開啟目前筆記",

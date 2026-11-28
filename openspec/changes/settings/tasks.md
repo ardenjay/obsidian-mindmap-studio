@@ -1,7 +1,7 @@
 ## 1. 名稱與說明
 
-- [ ] 1.1 先寫失敗測試：manifest 名稱為 Mindmap Studio、id 仍為 mindmap-lab、說明提到左右平衡與拖曳
-- [ ] 1.2 更新 manifest（name、version 0.2.0、description）
+- [x] 1.1 先寫失敗測試：manifest 名稱為 Mindmap Studio、id 為 mindmap-studio、說明提到左右平衡與拖曳
+- [x] 1.2 更新 manifest（id、name、version 0.2.0、description）；view type、指令、CSS 前綴、部署資料夾、e2e 一併改名
 
 ## 2. 設定的純函式（src/core/appearance.ts）
 
@@ -16,4 +16,5 @@
 
 ## 4. 上線
 
-- [ ] 4.1 部署到 vault，請使用者確認
+- [ ] 4.1 部署到 vault 的 mindmap-studio 資料夾，請使用者停用舊的、啟用新的並確認
+- [ ] 4.2 使用者確認後移除舊的 .obsidian/plugins/mindmap-lab

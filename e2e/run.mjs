@@ -13,18 +13,18 @@ import { chromium } from "playwright-core";
 
 const APPIMAGE = process.env.OBSIDIAN_APPIMAGE ?? `${process.env.HOME}/Applications/Obsidian-1.15.1.AppImage`;
 const PORT = 9300 + Math.floor(Math.random() * 500);
-const ROOT = mkdtempSync(join(tmpdir(), "mindmap-lab-e2e-"));
+const ROOT = mkdtempSync(join(tmpdir(), "mindmap-studio-e2e-"));
 const VAULT = join(ROOT, "vault"), UD = join(ROOT, "userdata"), SHOTS = process.env.E2E_SHOTS ?? join(ROOT, "shots");
 
 const NOTE = "測試.md";
 const INITIAL = "# 專案\n- 需求\n  - 訪談\n- 設計\n## 時程\n- [ ] 第一週\n";
 
 // ── 臨時 vault 與設定 ─────────────────────────────────────────────────────────
-mkdirSync(join(VAULT, ".obsidian/plugins/mindmap-lab"), { recursive: true });
+mkdirSync(join(VAULT, ".obsidian/plugins/mindmap-studio"), { recursive: true });
 mkdirSync(UD, { recursive: true });
 mkdirSync(SHOTS, { recursive: true });
-for (const f of ["main.js", "manifest.json", "styles.css"]) cpSync(f, join(VAULT, ".obsidian/plugins/mindmap-lab", f));
-writeFileSync(join(VAULT, ".obsidian/community-plugins.json"), JSON.stringify(["mindmap-lab"]));
+for (const f of ["main.js", "manifest.json", "styles.css"]) cpSync(f, join(VAULT, ".obsidian/plugins/mindmap-studio", f));
+writeFileSync(join(VAULT, ".obsidian/community-plugins.json"), JSON.stringify(["mindmap-studio"]));
 writeFileSync(join(VAULT, NOTE), INITIAL);
 const NOTE2 = "兩邊.md";
 // 第一層高度 A50、B20、C50、D20 → 分界在 A、B 之後：A B 在右，C D 在左
@@ -68,12 +68,12 @@ try {
   // 第一次開有外掛的 vault 會問要不要信任作者
   const trust = page.getByRole("button", { name: /Trust author|信任/ });
   if (await trust.count()) await trust.first().click();
-  await page.waitForFunction(() => window.app.plugins.enabledPlugins.has("mindmap-lab"), null, { timeout: 30000 })
+  await page.waitForFunction(() => window.app.plugins.enabledPlugins.has("mindmap-studio"), null, { timeout: 30000 })
     .then(() => check("外掛載入並啟用", true), e => check("外掛載入並啟用", false, String(e)));
 
   const read = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE);
-  const nodes = () => page.locator(".mindmap-lab-node");
-  const node = text => page.locator(".mindmap-lab-node", { has: page.locator("text", { hasText: new RegExp(`^(☐ |☑ )?${text}$`) }) });
+  const nodes = () => page.locator(".mindmap-studio-node");
+  const node = text => page.locator(".mindmap-studio-node", { has: page.locator("text", { hasText: new RegExp(`^(☐ |☑ )?${text}$`) }) });
 
   // 開筆記 → 執行指令
   // Obsidian 剛開新 vault 時偶爾會自己重載一次，正在跑的 evaluate 會被丟掉：
@@ -89,8 +89,8 @@ try {
       }, NOTE);
       // 指令的 checkCallback 看的是「目前作用中的檔案」，要等 Obsidian 真的切過去
       await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE, { timeout: 10000 });
-      cmd = await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
-      await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+      cmd = await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+      await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
       break;
     } catch (e) {
       if (i >= 4) throw e;
@@ -98,36 +98,36 @@ try {
     }
   }
   check("指令「以心智圖開啟目前筆記」存在且可執行", cmd === true);
-  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
   await sleep(500);
-  check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-lab-view").length) === 1);
+  check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length) === 1);
   await sleep(500);
   check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);
-  check("根節點顯示檔名", (await page.locator(".mindmap-lab-node.is-root text").textContent()) === "測試");
+  check("根節點顯示檔名", (await page.locator(".mindmap-studio-node.is-root text").textContent()) === "測試");
   check("待辦節點顯示 ☐", (await node("第一週").count()) === 1);
   await page.screenshot({ path: join(SHOTS, "1-open.png") });
 
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();
   await page.keyboard.press("F2");
-  await page.locator(".mindmap-lab-input").fill("使用者訪談");
+  await page.locator(".mindmap-studio-input").fill("使用者訪談");
   await page.keyboard.press("Enter");
   await sleep(600);
   check("F2 改字寫回筆記（只改那一行）", (await read()) === INITIAL.replace("  - 訪談", "  - 使用者訪談"), await read());
 
   // 雙擊改字（使用者回報「點心智圖無法編輯」）
   await node("需求").dblclick();
-  const dblInput = await page.locator(".mindmap-lab-input").count();
+  const dblInput = await page.locator(".mindmap-studio-input").count();
   check("雙擊節點出現改字輸入框", dblInput === 1);
   if (dblInput) {
-    await page.locator(".mindmap-lab-input").fill("需求清單");
+    await page.locator(".mindmap-studio-input").fill("需求清單");
     await page.keyboard.press("Enter");
     await sleep(600);
     check("雙擊改字寫回筆記", (await read()).includes("- 需求清單\n"), await read());
     // 改回來，後面的步驟才對得上
     await node("需求清單").click();
     await page.keyboard.press("F2");
-    await page.locator(".mindmap-lab-input").fill("需求");
+    await page.locator(".mindmap-studio-input").fill("需求");
     await page.keyboard.press("Enter");
     await sleep(600);
   }
@@ -135,7 +135,7 @@ try {
   // Tab 新增子節點並輸入
   await node("設計").click();
   await page.keyboard.press("Tab");
-  await page.locator(".mindmap-lab-input").waitFor();
+  await page.locator(".mindmap-studio-input").waitFor();
   await page.keyboard.type("原型");
   await page.keyboard.press("Enter");
   await sleep(600);
@@ -172,7 +172,7 @@ try {
 
   // 拖放前先縮小到整張圖都在視窗裡：手動算的滑鼠座標不會自動捲動，節點在視窗外就按不到
   console.log(`    視窗 ${await page.evaluate(() => `${innerWidth}×${innerHeight}`)}`);
-  const svgBox = await page.locator(".mindmap-lab-svg").boundingBox();
+  const svgBox = await page.locator(".mindmap-studio-svg").boundingBox();
   await page.mouse.move(svgBox.x + 20, svgBox.y + svgBox.height / 2);
   await page.mouse.wheel(0, 400);
   await sleep(300);
@@ -183,7 +183,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(src.x + 20, src.y + 10, { steps: 5 });
   await page.mouse.move(dst.x + dst.width / 2, dst.y + dst.height / 2, { steps: 10 });
-  const okMark = await page.locator(".mindmap-lab-node.is-preview").count() >= 1 ? 1 : 0;
+  const okMark = await page.locator(".mindmap-studio-node.is-preview").count() >= 1 ? 1 : 0;
   await page.mouse.up();
   await sleep(700);
   check("拖曳中出現放下後的預覽", okMark === 1);
@@ -219,7 +219,7 @@ try {
     await sleep(250);
     if (release) { await page.mouse.up(); await sleep(700); }
   };
-  const preview = () => page.locator(".mindmap-lab-node.is-preview");
+  const preview = () => page.locator(".mindmap-studio-node.is-preview");
 
   const s0 = await read();
   // A：「設計」拖到「需求」上緣 → 放開前出現預覽且位置在需求之前，筆記未變
@@ -251,7 +251,7 @@ try {
   check("drag-reorder：不可放置時放開筆記不變", (await read()) === s1);
 
   // D：拖到空白處 → 取消，畫面回原狀
-  const d = await rectOf("設計"), svgB = await page.locator(".mindmap-lab-svg").boundingBox();
+  const d = await rectOf("設計"), svgB = await page.locator(".mindmap-studio-svg").boundingBox();
   await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
   await page.mouse.down();
   await page.mouse.move(d.x + 30, d.y + 30, { steps: 4 });
@@ -267,13 +267,13 @@ try {
   await dragTo("需求", "設計", "top", { release: false });
   check("GitMind：預覽只畫被拖節點本身，不畫它的子節點", (await preview().count()) === 1 && (await node("使用者訪談").count()) === 0,
     `預覽 ${await preview().count()}、使用者訪談 ${await node("使用者訪談").count()}`);
-  check("GitMind：原位置顯示橙色小標記", (await page.locator(".mindmap-lab-placeholder").count()) === 1);
+  check("GitMind：原位置顯示橙色小標記", (await page.locator(".mindmap-studio-placeholder").count()) === 1);
   await page.screenshot({ path: join(SHOTS, "5-gitmind-preview.png") });
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await sleep(500);
   check("GitMind：Esc 取消後筆記不變、子節點與畫面恢復",
-    (await read()) === s2 && (await node("使用者訪談").count()) === 1 && (await page.locator(".mindmap-lab-placeholder").count()) === 0);
+    (await read()) === s2 && (await node("使用者訪談").count()) === 1 && (await page.locator(".mindmap-studio-placeholder").count()) === 0);
 
   // F：把「設計」拖到「需求」右側、它的子節點左方的空白處（高度在第一個子節點之上）→ 成為需求的第一個子節點
   const req = await rectOf("需求"), kid = await rectOf("使用者訪談"), dsn = await rectOf("設計");
@@ -283,19 +283,19 @@ try {
   const gapX = (req.x + req.width + kid.x) / 2;
   await page.mouse.move(gapX, kid.y - 2, { steps: 10 });
   await sleep(250);
-  const onEmpty = await page.evaluate(([x, y]) => !document.elementFromPoint(x, y)?.closest(".mindmap-lab-node"), [gapX, kid.y - 2]);
+  const onEmpty = await page.evaluate(([x, y]) => !document.elementFromPoint(x, y)?.closest(".mindmap-studio-node"), [gapX, kid.y - 2]);
   check("GitMind：游標在空白處（不在任何節點上）也出現預覽", onEmpty && (await preview().count()) === 1);
   await page.mouse.up();
   await sleep(700);
   check("GitMind：空白處放開 → 插在該父節點對應的子節點之間", (await read()).includes("- 需求\n  - 設計\n  - 使用者訪談\n"), await read());
 
   // 滾輪縮放與拖曳平移
-  const t0 = await page.locator(".mindmap-lab-svg > g").getAttribute("transform");
-  const box = await page.locator(".mindmap-lab-svg").boundingBox();
+  const t0 = await page.locator(".mindmap-studio-svg > g").getAttribute("transform");
+  const box = await page.locator(".mindmap-studio-svg").boundingBox();
   await page.mouse.move(box.x + box.width - 30, box.y + box.height - 30);
   await page.mouse.wheel(0, -300);
   await sleep(200);
-  const t1 = await page.locator(".mindmap-lab-svg > g").getAttribute("transform");
+  const t1 = await page.locator(".mindmap-studio-svg > g").getAttribute("transform");
   check("滾輪縮放", t0 !== t1 && /scale\((?!1\))/.test(t1), `${t0} → ${t1}`);
   await page.screenshot({ path: join(SHOTS, "3-final.png") });
 
@@ -303,55 +303,55 @@ try {
 
   // ── balanced-layout：第一層左右自動平衡 ──────────────────────────────────
   await page.evaluate(async p => {
-    for (const l of window.app.workspace.getLeavesOfType("mindmap-lab-view")) l.detach();
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
     // 剛關掉的是作用中的窗格，getLeaf() 可能回那個已關的窗格：直接用現有的 Markdown 窗格
     const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
     await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
     window.app.workspace.setActiveLeaf(leaf, { focus: true });
   }, NOTE2);
   await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE2);
-  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
-  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
   await sleep(500);
   const read2 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE2);
-  const rootR = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const rootR = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   const [ra, rb, rc, rd, rc1] = await Promise.all(["A", "B", "C", "D", "c1"].map(t => rectOf(t)));
   check("balanced：A、B 在根右側", ra.x > rootR.x + rootR.width && rb.x > rootR.x + rootR.width);
   check("balanced：C、D 在根左側", rc.x + rc.width < rootR.x && rd.x + rd.width < rootR.x, JSON.stringify({ rootR, rc, rd }));
   check("balanced：左側子節點往左展開（c1 在 C 左邊）", rc1.x + rc1.width < rc.x);
   check("balanced：整張圖水平置中", await page.evaluate(() => {
-    const svg = document.querySelector(".mindmap-lab-svg").getBoundingClientRect();
-    const rects = [...document.querySelectorAll(".mindmap-lab-node rect")].map(r => r.getBoundingClientRect());
+    const svg = document.querySelector(".mindmap-studio-svg").getBoundingClientRect();
+    const rects = [...document.querySelectorAll(".mindmap-studio-node rect")].map(r => r.getBoundingClientRect());
     const minX = Math.min(...rects.map(r => r.left)), maxX = Math.max(...rects.map(r => r.right));
     return Math.abs((minX + maxX) / 2 - (svg.left + svg.width / 2)) < 20;
   }));
-  const foldC = await node("C").locator(".mindmap-lab-fold circle").boundingBox();
+  const foldC = await node("C").locator(".mindmap-studio-fold circle").boundingBox();
   check("balanced：左側節點的收合圓點畫在左邊", !!foldC && foldC.x + foldC.width <= rc.x + 1, JSON.stringify({ foldC, rc }));
   const edgeOk = await page.evaluate(() => {
     // 每條連線的兩端都要貼著節點：左側節點的線從父節點左緣接到子節點右緣
-    const svgEdges = [...document.querySelectorAll(".mindmap-lab-edge")];
+    const svgEdges = [...document.querySelectorAll(".mindmap-studio-edge")];
     return svgEdges.every(e => /^M-?[\d.]+,-?[\d.]+ C/.test(e.getAttribute("d") ?? ""));
   });
   const cEdgeX = await page.evaluate(() => {
-    const nodes = [...document.querySelectorAll(".mindmap-lab-node")];
+    const nodes = [...document.querySelectorAll(".mindmap-studio-node")];
     const c = nodes.find(n => n.textContent === "C"), c1 = nodes.find(n => n.textContent === "c1");
     const box = el => el.querySelector("rect").getBoundingClientRect();
-    const end = [...document.querySelectorAll(".mindmap-lab-edge")].map(e => e.getBoundingClientRect())
+    const end = [...document.querySelectorAll(".mindmap-studio-edge")].map(e => e.getBoundingClientRect())
       .find(r => Math.abs(r.left - box(c1).right) < 2 && Math.abs(r.right - box(c).left) < 2);
     return !!end;
   });
   check("balanced：左側連線從父節點左緣接到子節點右緣", edgeOk && cEdgeX);
   // ── pro-style：沉穩商務樣式 ───────────────────────────────────────────────
-  await page.locator(".mindmap-lab-svg").click({ position: { x: 5, y: 5 } });   // 取消選取，外框不干擾
+  await page.locator(".mindmap-studio-svg").click({ position: { x: 5, y: 5 } });   // 取消選取，外框不干擾
   await sleep(200);
   const st = await page.evaluate(() => {
     const q = s => [...document.querySelectorAll(s)];
     const cs = el => getComputedStyle(el);
-    const root = document.querySelector(".mindmap-lab-node.is-root rect");
-    const d1 = q(".mindmap-lab-node.is-d1");
-    const deep = q(".mindmap-lab-node.is-deep");
-    const e1 = q(".mindmap-lab-edge.is-d1"), eDeep = q(".mindmap-lab-edge:not(.is-d1)");
-    const fits = q(".mindmap-lab-node").every(g => {
+    const root = document.querySelector(".mindmap-studio-node.is-root rect");
+    const d1 = q(".mindmap-studio-node.is-d1");
+    const deep = q(".mindmap-studio-node.is-deep");
+    const e1 = q(".mindmap-studio-edge.is-d1"), eDeep = q(".mindmap-studio-edge:not(.is-d1)");
+    const fits = q(".mindmap-studio-node").every(g => {
       const t = g.querySelector("text").getBoundingClientRect(), r = g.querySelector("rect").getBoundingClientRect();
       return t.left >= r.left - 0.5 && t.right <= r.right + 0.5;
     });
@@ -372,7 +372,7 @@ try {
   check("pro-style：每個節點的文字都在卡片內（量測與顯示字級一致）", st.fits);
   const darkFill = await page.evaluate(() => {
     document.body.classList.add("theme-dark"); document.body.classList.remove("theme-light");
-    const fill = getComputedStyle(document.querySelector(".mindmap-lab-node.is-d1 rect")).fill;
+    const fill = getComputedStyle(document.querySelector(".mindmap-studio-node.is-d1 rect")).fill;
     document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light");
     const m = fill.match(/\d+/g)?.map(Number) ?? [255, 255, 255];
     return (m[0] * 0.299 + m[1] * 0.587 + m[2] * 0.114);
@@ -404,19 +404,19 @@ try {
 
   // ── pinned-sides：拖到哪側就固定在哪側（記在 frontmatter）──────────────────
   await page.evaluate(async p => {
-    for (const l of window.app.workspace.getLeavesOfType("mindmap-lab-view")) l.detach();
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
     const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
     await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
     window.app.workspace.setActiveLeaf(leaf, { focus: true });
   }, NOTE3);
   await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE3);
-  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
-  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
   await sleep(500);
   const read3 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE3);
-  const nodeTexts = await page.locator(".mindmap-lab-node text").allTextContents();
+  const nodeTexts = await page.locator(".mindmap-studio-node text").allTextContents();
   check("pinned：粗體記號不顯示（**一手叉腰** → 一手叉腰）", nodeTexts.includes("一手叉腰") && !nodeTexts.some(t => t.includes("**")), JSON.stringify(nodeTexts));
-  const rootP = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const rootP = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   const vid = await rectOf("Video");
   check("pinned：前提——Video 原本被自動分到左側", vid.x + vid.width < rootP.x);
   // 把 Video 拖到右側「作用」的上緣 → 插在 動作 與 作用 之間、固定在右
@@ -427,13 +427,13 @@ try {
   await page.mouse.move(act.x + act.width / 2, act.y + 3, { steps: 14 });
   await sleep(300);
   const pvR = (await preview().count()) ? await preview().first().locator("rect").boundingBox() : null;
-  const rootNow = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const rootNow = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   check("pinned：預覽中 Video 出現在右側", !!pvR && pvR.x > rootNow.x + rootNow.width, JSON.stringify({ pvR, rootNow }));
   await page.mouse.up();
   await sleep(800);
   const t3 = await read3();
   check("pinned：frontmatter 記錄被拖的 Video，其他節點也凍結在原本的一側", t3.startsWith('---\nmindmap-right: ["動作", "Video", "作用"]\n---\n'), t3);
-  const vid2 = await rectOf("Video"), root2 = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const vid2 = await rectOf("Video"), root2 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   check("pinned：放開後 Video 留在右側（重新平衡也不會跑回左邊）", vid2.x > root2.x + root2.width, JSON.stringify({ vid2, root2 }));
   const clips = [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
   check("pinned：內文只多了 frontmatter，第一層順序變成 動作、Video、作用",
@@ -441,17 +441,17 @@ try {
 
   // ── pinned-sides 修訂：使用者實際情境（標題）——Video 拖到右邊，其他節點不換邊 → 三個都在右 ──
   await page.evaluate(async p => {
-    for (const l of window.app.workspace.getLeavesOfType("mindmap-lab-view")) l.detach();
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
     const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
     await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
     window.app.workspace.setActiveLeaf(leaf, { focus: true });
   }, NOTE4);
   await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE4);
-  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-lab:open-current-note"));
-  await page.waitForSelector(".mindmap-lab-node", { timeout: 10000 });
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
   await sleep(500);
   const read4 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE4);
-  const r4 = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const r4 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   const v4 = await rectOf("Video"), z4 = await rectOf("作用");
   check("freeze：前提——Video 在左、作用在右", v4.x + v4.width < r4.x && z4.x > r4.x + r4.width, JSON.stringify({ v4, z4, r4 }));
   await page.mouse.move(v4.x + v4.width / 2, v4.y + v4.height / 2);
@@ -461,7 +461,7 @@ try {
   await sleep(300);
   await page.mouse.up();
   await sleep(800);
-  const r4b = await page.locator(".mindmap-lab-node.is-root rect").boundingBox();
+  const r4b = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
   const sidesNow = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r4b.x + r4b.width));
   check("freeze：Video 拖到右邊後，三個第一層節點都在右邊", sidesNow.every(Boolean), JSON.stringify(sidesNow));
   const t4 = await read4();

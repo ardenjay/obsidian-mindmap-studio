@@ -1,9 +1,9 @@
 {
-  "id": "mindmap-lab",
-  "name": "Mindmap (Lab)",
-  "version": "0.1.0",
+  "id": "mindmap-studio",
+  "name": "Mindmap Studio",
+  "version": "0.2.0",
   "minAppVersion": "1.5.0",
-  "description": "把筆記的標題與清單顯示成心智圖，並在圖上直接編輯；編輯以最小改動寫回 Markdown。",
+  "description": "把筆記的標題與清單畫成心智圖，左右自動平衡展開。可直接在圖上改字、新增、刪除，拖曳排序、換層級或換左右邊（放開前先預覽）；所有編輯都以最小改動寫回 Markdown。",
   "author": "jay",
   "isDesktopOnly": true
 }
