@@ -18,7 +18,18 @@ import { carryOver, keyOf, pathOf } from "../core/state";
 export const VIEW_TYPE = "mindmap-lab-view";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const PAD_X = 10, PAD_Y = 6, H_GAP = 48, V_GAP = 12;
+const H_GAP = 40, V_GAP = 10;
+
+/**
+ * 依層級的字級與留白（pro-style）。這裡的字級必須與 styles.css 一致——
+ * 量字寬用這組數字，畫出來用 CSS；兩邊不同的話卡片會比字窄或寬（e2e 有檢查）。
+ */
+type Tier = "root" | "d1" | "deep";
+const TIERS: Record<Tier, { size: number; weight: number; padX: number; h: number; rx: number }> = {
+  root: { size: 18, weight: 600, padX: 18, h: 42, rx: 6 },
+  d1:   { size: 14.5, weight: 600, padX: 12, h: 32, rx: 5 },
+  deep: { size: 13.5, weight: 400, padX: 10, h: 28, rx: 5 },
+};
 const DRAG_THRESHOLD = 4;
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
@@ -124,13 +135,19 @@ export class MindmapView extends ItemView {
 
   /** 預覽樹裡的佔位節點（原位置的橙色小標記） */
   private placeholder: MindNode | null = null;
+  /** 目前畫的這棵樹每個節點的層級（根 0、第一層 1）；每次 draw 重算 */
+  private depth = new Map<MindNode, number>();
+
+  private tierOf(n: MindNode): Tier {
+    const d = this.depth.get(n) ?? 2;
+    return d === 0 ? "root" : d === 1 ? "d1" : "deep";
+  }
 
   private measure(n: MindNode): { w: number; h: number } {
     if (n === this.placeholder) return PLACEHOLDER;
-    const style = getComputedStyle(this.contentEl);
-    const size = n.kind === "root" ? 18 : n.kind === "heading" ? 15 : 14;
-    this.measureCtx.font = `${n.kind === "list" ? 400 : 600} ${size}px ${style.fontFamily}`;
-    return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + PAD_X * 2, h: Math.round(size * 1.5) + PAD_Y * 2 };
+    const t = TIERS[this.tierOf(n)];
+    this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + t.padX * 2, h: t.h };
   }
 
   private render(): void {
@@ -145,6 +162,9 @@ export class MindmapView extends ItemView {
   private draw(root: MindNode, isCollapsed: (n: MindNode) => boolean,
                marks: { preview?: Set<MindNode>; dropNo?: MindNode | null }): Map<MindNode, Box> {
     this.stage.empty();
+    this.depth = new Map();
+    const walk = (n: MindNode, d: number) => { this.depth.set(n, d); n.children.forEach(c => walk(c, d + 1)); };
+    walk(root, 0);
     const boxes = layout(root, n => this.measure(n), { hGap: H_GAP, vGap: V_GAP }, isCollapsed);
 
     if (!this.centered) {
@@ -175,6 +195,7 @@ export class MindmapView extends ItemView {
           const path = document.createElementNS(SVG_NS, "path");
           path.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
           path.addClass("mindmap-lab-edge");
+          if (this.depth.get(c) === 1) path.addClass("is-d1");
           if (marks.preview?.has(c)) path.addClass("is-preview");
           edges.appendChild(path);
         }
@@ -198,7 +219,8 @@ export class MindmapView extends ItemView {
 
   private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
     const g = document.createElementNS(SVG_NS, "g");
-    g.addClass("mindmap-lab-node", `is-${n.kind}`);
+    const tier = this.tierOf(n), t = TIERS[tier];
+    g.addClass("mindmap-lab-node", `is-${n.kind}`, `is-${tier === "root" ? "root-tier" : tier}`);
     if (n.task === "done") g.addClass("is-done");
     if (n === this.selected) g.addClass("is-selected");
     g.setAttribute("transform", `translate(${b.x},${b.y})`);
@@ -207,9 +229,9 @@ export class MindmapView extends ItemView {
     const rect = document.createElementNS(SVG_NS, "rect");
     rect.setAttribute("width", String(b.w));
     rect.setAttribute("height", String(b.h));
-    rect.setAttribute("rx", "6");
+    rect.setAttribute("rx", String(t.rx));
     const text = document.createElementNS(SVG_NS, "text");
-    text.setAttribute("x", String(PAD_X));
+    text.setAttribute("x", String(t.padX));
     text.setAttribute("y", String(b.h / 2));
     text.setAttribute("dominant-baseline", "central");
     text.textContent = this.label(n);
@@ -222,7 +244,7 @@ export class MindmapView extends ItemView {
       // 收合圓點畫在朝外的一側：右側節點在右、左側節點在左（根在右）
       fold.setAttribute("transform", `translate(${b.side === "left" ? -8 : b.w + 8},${b.h / 2})`);
       const c = document.createElementNS(SVG_NS, "circle");
-      c.setAttribute("r", "7");
+      c.setAttribute("r", "5.5");
       fold.appendChild(c);
       if (folded) {
         const t = document.createElementNS(SVG_NS, "text");

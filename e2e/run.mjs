@@ -331,6 +331,43 @@ try {
     return !!end;
   });
   check("balanced：左側連線從父節點左緣接到子節點右緣", edgeOk && cEdgeX);
+  // ── pro-style：沉穩商務樣式 ───────────────────────────────────────────────
+  await page.locator(".mindmap-lab-svg").click({ position: { x: 5, y: 5 } });   // 取消選取，外框不干擾
+  await sleep(200);
+  const st = await page.evaluate(() => {
+    const q = s => [...document.querySelectorAll(s)];
+    const cs = el => getComputedStyle(el);
+    const root = document.querySelector(".mindmap-lab-node.is-root rect");
+    const d1 = q(".mindmap-lab-node.is-d1");
+    const deep = q(".mindmap-lab-node.is-deep");
+    const e1 = q(".mindmap-lab-edge.is-d1"), eDeep = q(".mindmap-lab-edge:not(.is-d1)");
+    const fits = q(".mindmap-lab-node").every(g => {
+      const t = g.querySelector("text").getBoundingClientRect(), r = g.querySelector("rect").getBoundingClientRect();
+      return t.left >= r.left - 0.5 && t.right <= r.right + 0.5;
+    });
+    return {
+      rootFill: cs(root).fill,
+      d1Weight: d1.length ? Number(cs(d1[0].querySelector("text")).fontWeight) : 0,
+      deepWeight: deep.length ? Number(cs(deep[0].querySelector("text")).fontWeight) : 0,
+      e1Width: e1.length ? parseFloat(cs(e1[0]).strokeWidth) : 0,
+      eDeepWidth: eDeep.length ? parseFloat(cs(eDeep[0]).strokeWidth) : 0,
+      noBorder: d1.length > 0 && deep.length > 0 && [...d1, ...deep].every(g => cs(g.querySelector("rect")).stroke === "none" || parseFloat(cs(g.querySelector("rect")).strokeWidth) === 0),
+      fits,
+    };
+  });
+  check("pro-style：根節點深藍底", st.rootFill === "rgb(47, 74, 109)", JSON.stringify(st));
+  check("pro-style：第一層粗體、深層一般字重", st.d1Weight >= 600 && st.deepWeight > 0 && st.deepWeight < 600, JSON.stringify(st));
+  check("pro-style：第一層連線比深層粗", st.e1Width > st.eDeepWidth && st.eDeepWidth > 0, JSON.stringify(st));
+  check("pro-style：卡片沒有框線", st.noBorder, JSON.stringify(st));
+  check("pro-style：每個節點的文字都在卡片內（量測與顯示字級一致）", st.fits);
+  const darkFill = await page.evaluate(() => {
+    document.body.classList.add("theme-dark"); document.body.classList.remove("theme-light");
+    const fill = getComputedStyle(document.querySelector(".mindmap-lab-node.is-d1 rect")).fill;
+    document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light");
+    const m = fill.match(/\d+/g)?.map(Number) ?? [255, 255, 255];
+    return (m[0] * 0.299 + m[1] * 0.587 + m[2] * 0.114);
+  });
+  check("pro-style：深色主題卡片為深色", darkFill < 90, `亮度 ${darkFill}`);
   await page.screenshot({ path: join(SHOTS, "6-balanced.png") });
 
   // 左側空白處：把 B 拖到 C 與 c1 之間的空白、高度在 c1 之上 → 成為 C 的第一個子節點
