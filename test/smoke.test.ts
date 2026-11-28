@@ -9,7 +9,9 @@ describe("名稱與說明（settings 1.1）", () => {
     expect(["obsidian-enhancing-mindmap", "obsidian-mindmap-nextgen"]).not.toContain(manifest.id);
   });
 
-  it("說明涵蓋現有功能：左右平衡、拖曳、寫回 Markdown", () => {
-    for (const word of ["左右", "拖曳", "Markdown"]) expect(manifest.description).toContain(word);
+  it("說明是簡短英文：提到心智圖、拖曳、寫回 Markdown，不超過 120 字元", () => {
+    for (const word of ["mind map", "drag", "Markdown"]) expect(manifest.description).toContain(word);
+    expect(manifest.description.length).toBeLessThanOrEqual(120);
+    expect(/[\u4e00-\u9fff]/.test(manifest.description)).toBe(false);
   });
 });

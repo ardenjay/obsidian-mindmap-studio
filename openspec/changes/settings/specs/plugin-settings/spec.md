@@ -2,12 +2,12 @@
 
 ### Requirement: 名稱與說明
 
-外掛 SHALL 以「Mindmap Studio」為顯示名稱，說明 SHALL 概述：標題與清單畫成心智圖、左右平衡展開、圖上編輯（改字、新增、刪除、拖曳排序與換邊）、以最小改動寫回 Markdown。外掛 id SHALL 為 `mindmap-studio`。
+外掛 SHALL 以「Mindmap Studio」為顯示名稱，說明 SHALL 為一句簡短英文（不超過 120 字元），概述：標題與清單變成可編輯的心智圖、可拖曳、改動寫回 Markdown。外掛 id SHALL 為 `mindmap-studio`。
 
 #### Scenario: 外掛清單
 
 - **WHEN** 使用者在社群外掛清單看到本外掛
-- **THEN** 名稱為 Mindmap Studio，說明列出上述功能
+- **THEN** 名稱為 Mindmap Studio，說明為簡短英文
 
 ### Requirement: 設定項目與預設值
 
