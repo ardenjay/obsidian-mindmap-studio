@@ -1,7 +1,7 @@
 ## 1. Link parsing (core)
 
-- [ ] 1.1 Write failing tests for `links.ts`: find links (plain, alias, heading, embed, several, none), label segments, display rules shared with `displayText`
-- [ ] 1.2 Implement `src/core/links.ts`
+- [x] 1.1 Write failing tests for `links.ts`: find links (plain, alias, heading, embed, several, none), label segments, display rules shared with `displayText`
+- [x] 1.2 Implement `src/core/links.ts`
 
 ## 2. Drawing links
 
