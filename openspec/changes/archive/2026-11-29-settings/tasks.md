@@ -16,5 +16,5 @@
 
 ## 4. 上線
 
-- [ ] 4.1 部署到 vault 的 mindmap-studio 資料夾，請使用者停用舊的、啟用新的並確認
-- [ ] 4.2 使用者確認後移除舊的 .obsidian/plugins/mindmap-lab
+- [x] 4.1 部署到 vault 的 mindmap-studio 資料夾，請使用者停用舊的、啟用新的並確認
+- [x] 4.2 使用者確認後移除舊的 .obsidian/plugins/mindmap-lab
