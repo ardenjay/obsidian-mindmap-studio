@@ -42,7 +42,9 @@ const INITIAL4 = "---\ntags: x\n---\n說明\n# 動作\n" + [1, 2, 3, 4, 5].map(i
 writeFileSync(join(VAULT, NOTE4), INITIAL4);
 // note-links: one map that links to other notes
 const TRIP = "旅行.md";
-const TRIP_TEXT = "- 看 [[行李清單|行李]]\n- [[行程#Day 2]]\n- [[還沒寫]]\n- [[行李清單]] 或 [[行程]]\n- [[地圖.pdf]]\n- 普通\n";
+const TRIP_TEXT = "- 看 [[行李清單|行李]]\n- [[行程#Day 2]]\n- [[還沒寫]]\n- [[行李清單]] 或 [[行程]]\n- [[地圖.pdf]]\n- 普通\n- [[之後]]\n";
+const SAME = "同頁.md";
+writeFileSync(join(VAULT, SAME), "- 跳 [[#Day 2]]\n# Day 1\n- a\n  - a1\n# Day 2\n- b\n");
 writeFileSync(join(VAULT, TRIP), TRIP_TEXT);
 writeFileSync(join(VAULT, "行李清單.md"), "- 護照\n- 充電器\n");
 writeFileSync(join(VAULT, "行程.md"), "# Day 1\n" + [1, 2, 3, 4, 5, 6].map(i => `- 景點 ${i}\n`).join("") + "# Day 2\n- 海邊\n");
@@ -679,6 +681,62 @@ try {
   await sleep(600);
   const tripNow = await page.evaluate(p => window.app.vault.adapter.read(p), TRIP);
   check("note-links：Enter 寫回筆記", tripNow.includes("- 普通 [[行李清單]]\n"), tripNow);
+
+  // ── fix-note-links-review ──
+  await node("看 行李").locator(".mindmap-studio-link-badge").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(800);
+  check("review：Ctrl/Cmd+點 ↗ 標記在同一個分頁開啟", JSON.stringify(await mmFile()) === JSON.stringify(["行李清單.md"]), JSON.stringify(await mmFile()));
+  await page.evaluate(() => { const ls = window.app.workspace.getLeavesOfType("mindmap-studio-view"); ls.slice(1).forEach(l => l.detach()); });
+  await back();
+  if (JSON.stringify(await mmFile()) !== JSON.stringify([TRIP])) await page.evaluate(async p => {
+    await window.app.workspace.getLeavesOfType("mindmap-studio-view")[0].setViewState({ type: "mindmap-studio-view", state: { file: p } });
+  }, TRIP);
+  await sleep(500);
+
+  const laterUnresolved = () => page.locator(".mindmap-studio-node tspan.mindmap-studio-link.is-unresolved", { hasText: "之後" }).count();
+  const wasUnresolved = await laterUnresolved();
+  await page.evaluate(() => window.app.vault.create("之後.md", "- x\n").then(() => true));
+  await sleep(1500);
+  check("review：目標筆記在別處建立後，連結改成已解析樣式", wasUnresolved === 1 && (await laterUnresolved()) === 0, `${wasUnresolved} → ${await laterUnresolved()}`);
+
+  await node("普通 行李清單").click();
+  await page.keyboard.press("F2");
+  await sleep(200);
+  await page.keyboard.press("F2");
+  await sleep(600);
+  const f2 = await page.evaluate(() => ({ input: document.querySelectorAll(".mindmap-studio-input").length,
+    focused: document.activeElement?.classList.contains("mindmap-studio-input") ?? false,
+    modal: document.querySelectorAll(".modal-container").length,
+    titleEditing: [...document.querySelectorAll(".view-header-title, .inline-title")].some(e => e.isContentEditable && e === document.activeElement) }));
+  check("review：編輯節點時按 F2 不會去改筆記檔名", f2.input === 1 && f2.focused && f2.modal === 0 && !f2.titleEditing, JSON.stringify(f2));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { document.querySelectorAll(".modal-container").forEach(m => m.querySelector(".modal-close-button")?.click()); });
+  await sleep(300);
+
+  await page.evaluate(async p => {
+    const leaf = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+    await leaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: p } });
+  }, SAME);
+  await sleep(800);
+  await node("a").locator(".mindmap-studio-fold").click();
+  await sleep(300);
+  await node("b").click();
+  await page.keyboard.press("F2");
+  await page.locator(".mindmap-studio-input").fill("b2");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  await page.locator(".mindmap-studio-node", { has: page.locator("tspan.mindmap-studio-link") }).click({ modifiers: ["ControlOrMeta"] });
+  await sleep(800);
+  const sameSel = await page.evaluate(() => document.querySelector(".mindmap-studio-node.is-selected text")?.textContent);
+  const a1Hidden = (await node("a1").count()) === 0;
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(700);
+  const sameText = await page.evaluate(p => window.app.vault.adapter.read(p), SAME);
+  check("review：同一篇的標題連結只選取該標題，保留收合與復原紀錄",
+    sameSel === "Day 2" && a1Hidden && sameText.includes("- b\n"), JSON.stringify({ sameSel, a1Hidden, sameText }));
+  await back();
+  await sleep(300);
 
   // non-Markdown target: opened with Obsidian's own viewer (last, it replaces the map)
   await node("地圖.pdf").click({ modifiers: ["ControlOrMeta"] });

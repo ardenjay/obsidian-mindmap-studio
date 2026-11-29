@@ -5,7 +5,7 @@
  * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
  */
 import { ItemView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
-import { displayText } from "../core/display";
+import { displayText, taskPrefix } from "../core/display";
 import { findSlot } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
@@ -130,6 +130,12 @@ export class MindmapView extends ItemView implements HoverParent {
 
     // 與筆記同步：任何來源的修改都重新剖析重畫（design.md 決策 6）
     this.registerEvent(this.app.vault.on("modify", f => { if (f === this.file) void this.reload(); }));
+    // Link targets created, renamed or deleted elsewhere: redraw if a link's resolved state changed
+    this.registerEvent(this.app.metadataCache.on("resolved", () => {
+      if (this.dragging || !this.root) return;
+      const sig = this.linkSignature();
+      if (sig !== this.linkSig) this.render();
+    }));
     this.registerEvent(this.app.vault.on("delete", f => { if (f === this.file) this.leaf.detach(); }));
     this.registerEvent(this.app.vault.on("rename", f => {
       if (f === this.file) { this.root && (this.root.text = this.file.basename); this.render(); }
@@ -164,8 +170,7 @@ export class MindmapView extends ItemView implements HoverParent {
   }
 
   private label(n: MindNode): string {
-    const box = n.task === "done" ? "☑ " : n.task === "todo" ? "☐ " : "";
-    return box + (displayText(n.text) || " ");
+    return taskPrefix(n.task) + (displayText(n.text) || " ");
   }
 
   /** 預覽樹裡的佔位節點（原位置的橙色小標記） */
@@ -191,8 +196,20 @@ export class MindmapView extends ItemView implements HoverParent {
   /** Space for the ↗ badge: a gap plus the glyph (drawn at 0.9em, see styles.css) */
   private badgeWidth(size: number): number { return Math.ceil(size * 1.25); }
 
+  /** Which links currently resolve, as drawn; lets "resolved" events skip needless redraws */
+  private linkSig = "";
+  private dragging = false;
+
+  private linkSignature(): string {
+    const out: string[] = [];
+    const walk = (n: MindNode) => { for (const l of findLinks(n.text)) out.push(this.resolve(l)?.path ?? "?"); n.children.forEach(walk); };
+    if (this.root) walk(this.root);
+    return out.join("|");
+  }
+
   private render(): void {
     if (!this.root) return;
+    this.linkSig = this.linkSignature();
     this.boxes = this.draw(this.root, n => this.collapsed.has(n), {});
   }
 
@@ -297,7 +314,7 @@ export class MindmapView extends ItemView implements HoverParent {
     const links = findLinks(n.text);
     if (!links.length) text.textContent = this.label(n);
     else {
-      const box = this.label(n).slice(0, this.label(n).length - (displayText(n.text) || " ").length);
+      const box = taskPrefix(n.task);
       if (box) text.appendChild(document.createTextNode(box));
       for (const seg of labelSegments(n.text)) {
         if (seg.link === undefined) { text.appendChild(document.createTextNode(seg.text)); continue; }
@@ -322,7 +339,7 @@ export class MindmapView extends ItemView implements HoverParent {
       tip.textContent = "Open link (or Ctrl/Cmd+click the node)";
       badge.appendChild(tip);
       badge.addEventListener("mousedown", e => e.stopPropagation());
-      badge.addEventListener("click", e => { e.stopPropagation(); this.openLinks(links, e, e.ctrlKey || e.metaKey); });
+      badge.addEventListener("click", e => { e.stopPropagation(); this.openLinks(links, e, (e.ctrlKey || e.metaKey) && e.shiftKey); });
       badge.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); this.openLinks(links, e, true); } });
       g.appendChild(badge);
       // Page preview: Obsidian's Page Preview plugin decides whether the modifier is needed
@@ -418,14 +435,13 @@ export class MindmapView extends ItemView implements HoverParent {
     };
     input.addEventListener("keydown", e => {
       e.stopPropagation();
-      if (suggest.isOpen && ["Enter", "Escape", "ArrowUp", "ArrowDown", "Tab"].includes(e.key)) return;   // the suggester's own keys
+      if (suggest.shown && ["Enter", "Escape", "ArrowUp", "ArrowDown", "Tab"].includes(e.key)) return;   // the suggester's own keys
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void finish(true); }
       if (e.key === "Escape") { e.preventDefault(); void finish(false); }
     });
-    // Clicking a suggestion blurs the input for a moment: only commit if focus really left
-    input.addEventListener("blur", () => window.setTimeout(() => {
-      if (document.activeElement !== input && !suggest.isOpen) { suggest.close(); void finish(true); }
-    }, 150));
+    // Picking a suggestion does not blur the input (Obsidian cancels that mousedown), and the
+    // suggester closes itself on blur, so a blur always means the edit is done
+    input.addEventListener("blur", () => void finish(true));
   }
 
   // ── 寫回筆記 ────────────────────────────────────────────────────────────────
@@ -506,6 +522,8 @@ export class MindmapView extends ItemView implements HoverParent {
     let dest = this.resolve(l);
     if (!dest) dest = await this.createNote(l.linkpath);
     if (!dest) return;
+    // A heading in the note already shown: just reveal it, keeping undo history and folds
+    if (!newTab && dest === this.file) { if (l.subpath) this.reveal(l.subpath); return; }
     const leaf = newTab ? this.app.workspace.getLeaf("tab") : this.leaf;
     if (dest.extension !== "md") { await leaf.openFile(dest); return; }
     await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: dest.path, subpath: l.subpath || undefined } });
@@ -666,6 +684,7 @@ export class MindmapView extends ItemView implements HoverParent {
       const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
       if (!dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
       dragging = true;
+      this.dragging = true;
       if (!hit) { this.pan = { x: panFrom.x + dx, y: panFrom.y + dy }; this.applyTransform(); return; }
       if (hit.kind === "root") return;
       update(ev);
@@ -674,6 +693,7 @@ export class MindmapView extends ItemView implements HoverParent {
 
     const cleanup = () => {
       this.placeholder = null;
+      this.dragging = false;
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       window.removeEventListener("keydown", esc, true);

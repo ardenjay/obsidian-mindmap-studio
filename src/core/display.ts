@@ -16,3 +16,8 @@ export function displayText(text: string): string {
     .replace(/\*(\S(?:.*?\S)?)\*/g, "$1")
     .replace(/(^|[^\w])_(\S(?:.*?\S)?)_(?=$|[^\w])/g, "$1$2");
 }
+
+/** Checkbox drawn before a task node's text ("" for non-tasks) */
+export function taskPrefix(task: "todo" | "done" | null): string {
+  return task === "done" ? "☑ " : task === "todo" ? "☐ " : "";
+}

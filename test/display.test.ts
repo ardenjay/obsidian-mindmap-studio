@@ -37,3 +37,12 @@ describe("pinned-sides 3.1 去除行內記號", () => {
     expect(displayText("file_name.md")).toBe("file_name.md");
   });
 });
+
+describe("fix-note-links-review 4.3 taskPrefix", () => {
+  it("is the checkbox shown before a task node's text", async () => {
+    const { taskPrefix } = await import("../src/core/display");
+    expect(taskPrefix("todo")).toBe("☐ ");
+    expect(taskPrefix("done")).toBe("☑ ");
+    expect(taskPrefix(null)).toBe("");
+  });
+});

@@ -6,15 +6,16 @@ import { AbstractInputSuggest, type App, type TFile } from "obsidian";
 import { openLinkQuery } from "../core/links";
 
 export class LinkSuggest extends AbstractInputSuggest<TFile> {
-  isOpen = false;
+  /** Whether the list is showing. Obsidian keeps its own flag, but it is not public API */
+  shown = false;
 
   constructor(app: App, private readonly input: HTMLInputElement, private readonly sourcePath: () => string) {
     super(app, input);
     this.limit = 20;
   }
 
-  open(): void { super.open(); this.isOpen = true; }
-  close(): void { super.close(); this.isOpen = false; }
+  open(): void { super.open(); this.shown = true; }
+  close(): void { super.close(); this.shown = false; }
 
   protected getSuggestions(): TFile[] {
     const q = openLinkQuery(this.input.value, this.input.selectionStart ?? this.input.value.length);
