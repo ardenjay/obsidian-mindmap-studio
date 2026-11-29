@@ -13,5 +13,5 @@
 
 ## 3. 發佈（需使用者確認）
 
-- [ ] 3.1 建立公開 repo ardenjay/obsidian-mindmap-studio、推送 main 與 tag 0.2.0
-- [ ] 3.2 確認 Release 附件，交由使用者到 community.obsidian.md 送審
+- [x] 3.1 建立公開 repo ardenjay/obsidian-mindmap-studio、推送 main 與 tag 0.2.0
+- [x] 3.2 確認 Release 附件，交由使用者到 community.obsidian.md 送審
