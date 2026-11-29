@@ -14,7 +14,7 @@
 - **WHEN** 右側有 動作、作用，左側有 Video，使用者把 Video 拖到右側
 - **THEN** 三者都在右側；frontmatter 的 `mindmap-right` 依筆記順序為 動作、Video、作用
 
-#### Scenario: 保留其他欄位的值
+#### Scenario: 保留其他欄位
 
 - **WHEN** 筆記原本 frontmatter 有 `tags: x`
 - **THEN** 固定後 `tags` 的值仍為 x
