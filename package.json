@@ -1,0 +1,31 @@
+{
+  "name": "obsidian-mindmap-studio",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Editable mindmaps from your notes' headings and lists.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "deploy": "npm run build && bash scripts/deploy.sh",
+    "e2e": "npm run build && node e2e/run.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "builtin-modules": "^5.5.0",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.14.4",
+    "playwright-core": "^1.62.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "author": "Jay Tu",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ardenjay/obsidian-mindmap-studio.git"
+  }
+}

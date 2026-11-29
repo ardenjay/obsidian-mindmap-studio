@@ -1,0 +1,164 @@
+/**
+ * Markdown → 節點樹。
+ *
+ * 節點只有兩種來源：ATX 標題與清單項目。其餘內容不成節點，掛在它前面最近的節點上
+ * （見 design.md 決策 1）。剖析時保留每一行原本的換行字元，編輯才能做到「沒改的行逐字不變」。
+ */
+
+export type NodeKind = "root" | "heading" | "list";
+
+export interface MindNode {
+  kind: NodeKind;
+  /** 顯示與編輯的文字（不含標題井號、清單符號、待辦框） */
+  text: string;
+  /** 標題：1–6；清單：縮排欄數（tab 以 4 欄計）；根：0 */
+  level: number;
+  /** 節點所在行（0 起算）；根為 -1 */
+  line: number;
+  /** 清單項目的待辦框：未完成、完成，或不是待辦 */
+  task: "todo" | "done" | null;
+  /** 本身範圍的起點：一般節點等於 line；根為 0 */
+  bodyStart: number;
+  /** 本身＋歸屬內容的結尾（不含），也就是下一個節點所在行 */
+  bodyEnd: number;
+  /** 整個子樹的結尾（不含） */
+  end: number;
+  /** 節點行中文字之前的部分（縮排、井號或清單符號、待辦框、空白）；根為空字串 */
+  prefix: string;
+  /** 節點行中文字之後、換行之前的部分（行尾空白） */
+  suffix: string;
+  /** 清單項目的縮排字串與符號（如 "  "、"-"、"1."）；其他種類為空字串 */
+  indent: string;
+  bullet: string;
+  children: MindNode[];
+}
+
+export interface ParsedNote {
+  root: MindNode;
+  /** 原文切成行，每個元素含自己的換行字元；`lines.join("")` 等於原文 */
+  lines: string[];
+}
+
+/** 切行但保留每行的換行字元（\n 或 \r\n），最後一行可能沒有換行 */
+export function splitLines(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\n") {
+      out.push(text.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < text.length) out.push(text.slice(start));
+  return out;
+}
+
+/** 去掉行尾換行字元 */
+export function content(line: string): string {
+  return line.replace(/\r?\n$/, "");
+}
+
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$/;
+/** 縮排、符號（- * + 或 1. 1)）、符號後空白、可有可無的待辦框、文字 */
+const LIST = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(?:\[([ xX])\](?:[ \t]+|$))?(.*)|)$/;
+/** 分隔線：--- *** ___（中間可夾空白），不是清單 */
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})/;
+
+/** 縮排的欄數：tab 跳到下一個 4 的倍數 */
+export function indentWidth(ws: string): number {
+  let col = 0;
+  for (const ch of ws) col = ch === "\t" ? col + 4 - (col % 4) : col + 1;
+  return col;
+}
+
+function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
+  return { kind, text, level, line, task, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+           prefix: "", suffix: "", indent: "", bullet: "", children: [] };
+}
+
+/** 依「行」與「行尾那段原始文字」切出 prefix／文字／suffix */
+function split(n: MindNode, line: string, tail: string): void {
+  const lead = /^\s*/.exec(tail)![0].length;
+  const text = tail.trim();
+  const start = line.length - tail.length + lead;
+  n.text = text;
+  n.prefix = line.slice(0, start);
+  n.suffix = line.slice(start + text.length);
+}
+
+export function parse(text: string, title: string): ParsedNote {
+  const lines = splitLines(text);
+  const root = node("root", title, 0, -1, null);
+  const order: MindNode[] = [root];              // 文件順序（也是前序）
+
+  const headings: MindNode[] = [];               // 目前的標題鏈
+  let lists: MindNode[] = [];                    // 目前的清單鏈（都在最近標題之下）
+
+  const container = () => headings[headings.length - 1] ?? root;
+
+  // frontmatter：只有第一行是 --- 才算，到下一個 --- 或 ... 為止
+  let skipUntil = -1;
+  if (lines.length && content(lines[0]!) === "---") {
+    const close = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)$/.test(content(l)));
+    if (close > 0) skipUntil = close;
+  }
+
+  let fence: string | null = null;              // 目前所在圍欄的開頭（如 "```"、"~~~~"）
+
+  lines.forEach((raw, i) => {
+    if (i <= skipUntil) return;
+    const line = content(raw);
+    let m: RegExpExecArray | null;
+
+    // 圍欄程式碼區塊：收尾要同一種字元、長度不短於開頭，且後面只能有空白
+    if (fence) {
+      const t = line.trim();
+      if (t.startsWith(fence[0]!.repeat(fence.length)) && /^(`+|~+)$/.test(t) && t[0] === fence[0]) fence = null;
+      return;
+    }
+    // 頂格的非節點內容（段落、程式碼、表格、分隔線）中斷清單
+    const breaksList = line.trim() !== "" && !/^[ \t]/.test(line) && !LIST.exec(line) && !HEADING.exec(line);
+    if (breaksList) lists = [];
+    if ((m = FENCE_OPEN.exec(line))) { fence = m[1]!; return; }
+    if (THEMATIC_BREAK.test(line)) return;
+
+    if ((m = HEADING.exec(line))) {
+      const level = m[1]!.length;
+      while (headings.length && headings[headings.length - 1]!.level >= level) headings.pop();
+      const n = node("heading", "", level, i, null);
+      split(n, line, m[2]!);
+      container().children.push(n);
+      headings.push(n);
+      order.push(n);
+      lists = [];
+      return;
+    }
+
+    if ((m = LIST.exec(line))) {
+      const level = indentWidth(m[1]!);
+      while (lists.length && lists[lists.length - 1]!.level >= level) lists.pop();
+      const box = m[4];
+      const task = box === undefined ? null : box === " " ? "todo" : "done";
+      const n = node("list", "", level, i, task);
+      split(n, line, m[5] ?? "");
+      n.indent = m[1]!;
+      n.bullet = m[2]!;
+      (lists[lists.length - 1] ?? container()).children.push(n);
+      lists.push(n);
+      order.push(n);
+    }
+  });
+
+  // 本身範圍：到下一個節點為止；子樹範圍：到最後一個子孫的本身範圍為止
+  order.forEach((n, k) => { n.bodyEnd = order[k + 1]?.line ?? lines.length; });
+  const fillEnd = (n: MindNode): number => {
+    n.end = n.bodyEnd;
+    for (const c of n.children) n.end = Math.max(n.end, fillEnd(c));
+    return n.end;
+  };
+  fillEnd(root);
+  root.end = lines.length;
+
+  return { root, lines };
+}

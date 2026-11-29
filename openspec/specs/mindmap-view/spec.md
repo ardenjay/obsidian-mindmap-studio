@@ -1,0 +1,118 @@
+# mindmap-view Specification
+
+## Purpose
+TBD - created by archiving change add-mindmap-view. Update Purpose after archive.
+## Requirements
+### Requirement: 開啟心智圖
+
+外掛 SHALL 提供指令「Open current note as mindmap」（指令 id 帶 `mindmap-studio` 前綴），依設定的開啟位置（右側分割、新分頁或取代目前分頁）開啟心智圖 view，顯示目前作用中的 Markdown 筆記；該筆記已有心智圖 view 時 SHALL 切換過去而不另開。目前沒有開啟 Markdown 筆記時，指令 MUST NOT 可用。
+
+介面上的文字（指令、圖示提示、分頁標題、通知）SHALL 為英文。
+
+外掛 SHALL 只在桌機版載入（`isDesktopOnly: true`）。外掛 id、view type 與指令 id MUST NOT 與 obsidian-enhancing-mindmap、obsidian-mindmap-nextgen 衝突。
+
+#### Scenario: 從筆記開啟
+
+- **WHEN** 使用者在一篇 Markdown 筆記上執行「Open current note as mindmap」
+- **THEN** 開啟一個心智圖 view，以該筆記的節點樹繪圖，根節點顯示筆記檔名
+
+#### Scenario: 同一篇已經開著心智圖
+
+- **WHEN** 使用者對一篇已經開著心智圖的筆記再次執行指令
+- **THEN** 切換到既有的心智圖 view，不另外開新的
+
+#### Scenario: 沒有開啟筆記
+
+- **WHEN** 目前作用中的不是 Markdown 筆記
+- **THEN** 指令面板不列出該指令（或執行時不做任何事）
+
+#### Scenario: 開在新分頁
+
+- **WHEN** 開啟位置設為「新分頁」
+- **THEN** 心智圖在新分頁開啟，而不是分割窗格
+
+### Requirement: 繪製心智圖
+
+view SHALL 以 SVG 繪製節點與連線：根在中間；第一層節點依筆記順序分為兩組，前一組在根的右側、後一組在左側，兩組各自由上到下排列；分界 SHALL 自動選在使兩側總高度最接近之處（只有一個第一層節點時全部在右側）。右側子樹向右展開、左側子樹向左展開；兄弟節點垂直排列且互不重疊；每個子樹相對其父節點垂直置中。收合標記 SHALL 畫在節點朝外的一側。節點顯示純文字；`[[目標|別名]]` SHALL 顯示別名，`[[目標]]` 顯示目標。待辦節點 SHALL 顯示其完成狀態。左右分配只影響畫面，MUST NOT 寫入筆記或其他檔案。
+
+#### Scenario: 不重疊
+
+- **WHEN** 任一棵樹完成版面配置
+- **THEN** 任兩個節點的外框不相交；右側的子節點在父節點右側，左側的子節點在父節點左側
+
+#### Scenario: 左右平衡
+
+- **WHEN** 根有四個高度相同的第一層節點
+- **THEN** 前兩個在右側、後兩個在左側
+
+#### Scenario: 只有一個第一層節點
+
+- **WHEN** 根只有一個第一層節點
+- **THEN** 它與其所有子孫都在右側
+
+#### Scenario: 連結文字
+
+- **WHEN** 節點文字含 `[[RAG 檢索增強|RAG]]`
+- **THEN** 圖上顯示「RAG」
+
+### Requirement: 平移、縮放與收合
+
+使用者 SHALL 能以拖曳背景平移、以滾輪縮放（以游標位置為中心）。有子節點的節點 SHALL 能收合與展開；收合時隱藏其整個子樹並顯示收合標記。收合狀態只存在於 view 中，MUST NOT 寫入筆記。
+
+#### Scenario: 收合子樹
+
+- **WHEN** 使用者收合有子節點的節點
+- **THEN** 其子孫節點不再顯示，該節點顯示收合標記
+- **AND** 筆記內容不變
+
+### Requirement: 與筆記內容同步
+
+view 顯示的筆記被修改（無論來自編輯器、外部同步或本外掛的寫入）時，view SHALL 重新剖析並重繪。收合狀態與選取 SHALL 盡量保留：以節點路徑與文字對應到新樹中的節點，對不到的捨棄。筆記被刪除或改名時，view SHALL 關閉或跟著改名。
+
+#### Scenario: 在編輯器新增一行
+
+- **WHEN** 心智圖開著，使用者在編輯器中於某清單加入新項目
+- **THEN** 心智圖出現對應的新節點，原本的收合狀態保留
+
+### Requirement: 視覺樣式
+
+心智圖 SHALL 依層級呈現商務風格：根節點為深藍底白字；第一層為淺灰藍圓角卡片、粗體；更深層為較淺的卡片、一般字重；節點卡片 MUST NOT 有框線。第一層連線 SHALL 為深藍、較粗，更深層連線 SHALL 為灰藍細線。深色主題 SHALL 使用對應的深色配色。選取、拖曳預覽與不可放置的標示 SHALL 以外框呈現，不改變卡片底色。節點文字量測所用的字級 SHALL 與實際顯示的字級一致。
+
+#### Scenario: 層級樣式
+
+- **WHEN** 開啟有多層節點的心智圖
+- **THEN** 根節點為深藍底、第一層節點為粗體卡片、第一層連線比更深層的連線粗
+
+#### Scenario: 深色主題
+
+- **WHEN** Obsidian 使用深色主題
+- **THEN** 卡片為深色底、文字為淺色
+
+#### Scenario: 量測與顯示一致
+
+- **WHEN** 心智圖排版完成
+- **THEN** 每個節點的文字都在自己的卡片內，不超出、不重疊
+
+### Requirement: 手動固定左右
+
+筆記 frontmatter 的 `mindmap-left`／`mindmap-right` 清單所列的第一層節點（以節點文字對應）SHALL 固定在對應側；其餘第一層節點 SHALL 依筆記順序自動平衡，平衡時計入固定節點的高度。兩個欄位都不存在時，版面 SHALL 與未固定時相同。讀取 SHALL 支援行內清單與區塊清單兩種寫法；對不到節點的項目 SHALL 忽略。
+
+#### Scenario: 固定在右側
+
+- **WHEN** frontmatter 有 `mindmap-right: ["Video"]`，而自動平衡原本會把 Video 放在左側
+- **THEN** Video 顯示在右側，其餘節點自動平衡
+
+#### Scenario: 區塊清單寫法
+
+- **WHEN** frontmatter 以 `mindmap-left:` 加下一行 `  - 動作` 的區塊格式記錄
+- **THEN** 動作固定在左側
+
+### Requirement: 顯示文字去除行內記號
+
+節點顯示文字 SHALL 去除 `**`、`__`、`*`、`_`（成對包住文字時）、`~~`、`==` 與行內程式碼的反引號；編輯時仍使用原文。
+
+#### Scenario: 粗體
+
+- **WHEN** 節點文字為 `**一手叉腰**，頭往另一邊倒`
+- **THEN** 圖上顯示「一手叉腰，頭往另一邊倒」
+

@@ -1,0 +1,590 @@
+/**
+ * 心智圖 view：把 core 的純函式接到 Obsidian 與 DOM 上。
+ *
+ * 這一層刻意保持薄：剖析（parse）、編輯（applyEdit）、版面（layout）、按鍵（keyToAction）、
+ * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
+ */
+import { ItemView, Notice, TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { displayText } from "../core/display";
+import { findSlot } from "../core/dropzone";
+import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
+import { History } from "../core/history";
+import { keyToAction, navigate, type Action } from "../core/keymap";
+import { layout, type Box } from "../core/layout";
+import { parse, type MindNode } from "../core/parse";
+import { previewDrop, withPlaceholder } from "../core/preview";
+import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
+import { readSides, type Sides } from "../core/sides";
+import { carryOver, keyOf, pathOf } from "../core/state";
+
+export const VIEW_TYPE = "mindmap-studio-view";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+/**
+ * 字級、留白、間距由設定算出（core/appearance）。量字寬用 tiersFor 的數字，畫出來用 CSS 乘 --mm-scale；
+ * 兩邊不同的話卡片會比字窄或寬（e2e 有檢查）。
+ */
+const DRAG_THRESHOLD = 4;
+/** 原位置橙色小標記的大小 */
+const PLACEHOLDER = { w: 36, h: 14 };
+
+interface ViewState { file?: string }
+
+export class MindmapView extends ItemView {
+  private file: TFile | null = null;
+  /** 最近一次讀到的筆記原文：拖曳預覽用它跑 applyEdit */
+  private text = "";
+  /** frontmatter 記錄的第一層左右固定（pinned-sides） */
+  private sides: Sides = { left: [], right: [] };
+  private root: MindNode | null = null;
+  private boxes = new Map<MindNode, Box>();
+  private collapsed = new Set<MindNode>();
+  private selected: MindNode | null = null;
+  private history = new History();
+
+  private svg!: SVGSVGElement;
+  private stage!: SVGGElement;
+  private pan = { x: 40, y: 0 };
+  private zoom = 1;
+  private centered = false;
+  private input: HTMLInputElement | null = null;
+  private measureCtx = document.createElement("canvas").getContext("2d")!;
+
+  private settings: Settings = DEFAULT_SETTINGS;
+  private tiers = tiersFor("medium");
+  private gaps = gapsFor("normal");
+
+  constructor(leaf: WorkspaceLeaf, private readonly getSettings: () => Settings = () => DEFAULT_SETTINGS) {
+    super(leaf);
+    this.loadSettings();
+  }
+
+  private loadSettings(): void {
+    this.settings = this.getSettings();
+    this.tiers = tiersFor(this.settings.fontSize);
+    this.gaps = gapsFor(this.settings.spacing);
+    const el = this.contentEl;
+    el.removeClass("mm-theme-business", "mm-theme-accent", "mm-theme-colorful");
+    el.addClass(`mm-theme-${this.settings.theme}`);
+    el.setCssProps({ "--mm-scale": String(fontScale(this.settings.fontSize)) });
+  }
+
+  /** 設定變更時由外掛呼叫：重新套用並重畫（重新置中／縮放） */
+  applySettings(): void {
+    this.loadSettings();
+    this.centered = false;
+    this.render();
+  }
+
+  getViewType(): string { return VIEW_TYPE; }
+  getDisplayText(): string { return this.file ? `Mindmap: ${this.file.basename}` : "Mindmap"; }
+  getIcon(): string { return "git-fork"; }
+
+  getState(): Record<string, unknown> { return { file: this.file?.path }; }
+
+  async setState(state: ViewState, result: ViewStateResult): Promise<void> {
+    const f = state.file ? this.app.vault.getAbstractFileByPath(state.file) : null;
+    this.file = f instanceof TFile ? f : null;
+    this.history.clear();
+    this.collapsed.clear();
+    this.selected = null;
+    this.centered = false;
+    await this.reload();
+    await super.setState(state, result);
+  }
+
+  async onOpen(): Promise<void> {
+    const el = this.contentEl;
+    el.empty();
+    el.addClass("mindmap-studio");
+    this.loadSettings();
+    el.tabIndex = 0;
+    this.svg = document.createElementNS(SVG_NS, "svg");
+    this.svg.addClass("mindmap-studio-svg");
+    this.stage = document.createElementNS(SVG_NS, "g");
+    this.svg.appendChild(this.stage);
+    el.appendChild(this.svg);
+
+    this.registerDomEvent(el, "keydown", e => this.onKey(e));
+    // registerDomEvent 只收 HTMLElement；SVG 的事件自己掛，並登記在卸載時拿掉
+    const wheel = (e: WheelEvent) => this.onWheel(e);
+    const down = (e: MouseEvent) => this.onMouseDown(e);
+    this.svg.addEventListener("wheel", wheel, { passive: false });
+    this.svg.addEventListener("mousedown", down);
+    this.register(() => { this.svg.removeEventListener("wheel", wheel); this.svg.removeEventListener("mousedown", down); });
+
+    // 與筆記同步：任何來源的修改都重新剖析重畫（design.md 決策 6）
+    this.registerEvent(this.app.vault.on("modify", f => { if (f === this.file) void this.reload(); }));
+    this.registerEvent(this.app.vault.on("delete", f => { if (f === this.file) this.leaf.detach(); }));
+    this.registerEvent(this.app.vault.on("rename", f => {
+      if (f === this.file) { this.root && (this.root.text = this.file.basename); this.render(); }
+    }));
+  }
+
+  async onClose(): Promise<void> { this.input?.remove(); }
+
+  // ── 讀檔與重畫 ──────────────────────────────────────────────────────────────
+
+  private async reload(): Promise<void> {
+    if (!this.file || !this.stage) return;
+    const text = await this.app.vault.read(this.file);
+    this.text = text;
+    this.sides = readSides(text);
+    const old = this.root;
+    const foldKeys = old ? this.keysOf(this.collapsed) : new Set<string>();
+    const selKeys = old && this.selected ? this.keysOf(new Set([this.selected])) : new Set<string>();
+    this.root = parse(text, this.file.basename).root;
+    this.collapsed = carryOver(foldKeys, this.root);
+    this.selected = [...carryOver(selKeys, this.root)][0] ?? null;
+    this.render();
+  }
+
+  private keysOf(nodes: Set<MindNode>): Set<string> {
+    const out = new Set<string>();
+    for (const n of nodes) {
+      const p = this.root && pathOf(this.root, n);
+      if (p) out.add(keyOf(p, n));
+    }
+    return out;
+  }
+
+  private label(n: MindNode): string {
+    const box = n.task === "done" ? "☑ " : n.task === "todo" ? "☐ " : "";
+    return box + (displayText(n.text) || " ");
+  }
+
+  /** 預覽樹裡的佔位節點（原位置的橙色小標記） */
+  private placeholder: MindNode | null = null;
+  /** 每個節點屬於第幾個第一層分支（彩色分支主題） */
+  private branch = new Map<MindNode, number>();
+  /** 目前畫的這棵樹每個節點的層級（根 0、第一層 1）；每次 draw 重算 */
+  private depth = new Map<MindNode, number>();
+
+  private tierOf(n: MindNode): Tier {
+    const d = this.depth.get(n) ?? 2;
+    return d === 0 ? "root" : d === 1 ? "d1" : "deep";
+  }
+
+  private measure(n: MindNode): { w: number; h: number } {
+    if (n === this.placeholder) return PLACEHOLDER;
+    const t = this.tiers[this.tierOf(n)];
+    this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + t.padX * 2, h: t.h };
+  }
+
+  private render(): void {
+    if (!this.root) return;
+    this.boxes = this.draw(this.root, n => this.collapsed.has(n), {});
+  }
+
+  /**
+   * 排版並畫出一棵樹。平常畫 this.root；拖曳預覽時畫「放下後的樹」，
+   * preview 裡的節點以預覽色呈現、dropNo 標成不可放置。
+   */
+  private draw(root: MindNode, isCollapsed: (n: MindNode) => boolean,
+               marks: { preview?: Set<MindNode>; dropNo?: MindNode | null }, sides: Sides = this.sides): Map<MindNode, Box> {
+    this.stage.empty();
+    this.depth = new Map();
+    const walk = (n: MindNode, d: number) => { this.depth.set(n, d); n.children.forEach(c => walk(c, d + 1)); };
+    walk(root, 0);
+    // 只往右：所有第一層都放右邊，不讀 frontmatter 的固定（settings 決策 4）
+    const rightOnly = this.settings.direction === "right";
+    const pinned = (n: MindNode) => rightOnly ? "right" as const
+      : sides.left.includes(n.text) ? "left" as const : sides.right.includes(n.text) ? "right" as const : undefined;
+    const boxes = layout(root, n => this.measure(n), this.gaps, isCollapsed, pinned);
+    // 彩色分支主題用：每個節點屬於第幾個第一層分支
+    const branch = new Map<MindNode, number>();
+    root.children.forEach((c, i) => { const walkB = (x: MindNode) => { branch.set(x, i % 6); x.children.forEach(walkB); }; walkB(c); });
+    this.branch = branch;
+
+    if (!this.centered) {
+      const rb = boxes.get(root)!;
+      const all = [...boxes.values()];
+      const bbox = { minX: Math.min(...all.map(b => b.x)), maxX: Math.max(...all.map(b => b.x + b.w)),
+                     minY: Math.min(...all.map(b => b.y)), maxY: Math.max(...all.map(b => b.y + b.h)) };
+      const view = { w: this.contentEl.clientWidth || 800, h: this.contentEl.clientHeight || 400 };
+      if (this.settings.fitOnOpen) {
+        // 開啟時自動縮放：整張圖放進視窗、置中（不放大，下限 0.3）
+        const f = fitTransform(bbox, view);
+        this.zoom = f.zoom;
+        this.pan = { x: f.x, y: f.y };
+      } else {
+        // 整張圖水平置中、根節點垂直置中（balanced-layout 決策 5）
+        this.zoom = 1;
+        this.pan = { x: view.w / 2 - (bbox.minX + bbox.maxX) / 2, y: view.h / 2 - rb.h / 2 };
+      }
+      this.centered = true;
+    }
+    this.applyTransform();
+
+    const edges = document.createElementNS(SVG_NS, "g");
+    const nodes = document.createElementNS(SVG_NS, "g");
+    this.stage.append(edges, nodes);
+
+    for (const [n, b] of boxes) {
+      const parentBox = b;
+      if (!isCollapsed(n)) {
+        for (const c of n.children) {
+          const cb = boxes.get(c);
+          if (!cb) continue;
+          // 右側：父節點右緣 → 子節點左緣；左側：父節點左緣 → 子節點右緣
+          const left = cb.side === "left";
+          const x1 = left ? parentBox.x : parentBox.x + parentBox.w, y1 = parentBox.y + parentBox.h / 2;
+          const x2 = left ? cb.x + cb.w : cb.x, y2 = cb.y + cb.h / 2, mx = (x1 + x2) / 2;
+          const path = document.createElementNS(SVG_NS, "path");
+          path.setAttribute("d", `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+          path.addClass("mindmap-studio-edge");
+          if (this.depth.get(c) === 1) path.addClass("is-d1");
+          if (this.branch.has(c)) path.addClass(`mm-branch-${this.branch.get(c)}`);
+          if (marks.preview?.has(c)) path.addClass("is-preview");
+          edges.appendChild(path);
+        }
+      }
+      if (n === this.placeholder) {
+        const bar = document.createElementNS(SVG_NS, "rect");
+        bar.setAttribute("x", String(b.x)); bar.setAttribute("y", String(b.y));
+        bar.setAttribute("width", String(b.w)); bar.setAttribute("height", String(b.h));
+        bar.setAttribute("rx", "3");
+        bar.addClass("mindmap-studio-placeholder");
+        nodes.appendChild(bar);
+        continue;
+      }
+      const g = this.drawNode(n, b, isCollapsed(n));
+      if (marks.preview?.has(n)) g.addClass("is-preview");
+      if (marks.dropNo === n) g.addClass("is-drop-no");
+      nodes.appendChild(g);
+    }
+    return boxes;
+  }
+
+  private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
+    const g = document.createElementNS(SVG_NS, "g");
+    const tier = this.tierOf(n), t = this.tiers[tier];
+    g.addClass("mindmap-studio-node", `is-${n.kind}`, `is-${tier === "root" ? "root-tier" : tier}`);
+    if (this.branch.has(n)) g.addClass(`mm-branch-${this.branch.get(n)}`);
+    if (n.task === "done") g.addClass("is-done");
+    if (n === this.selected) g.addClass("is-selected");
+    g.setAttribute("transform", `translate(${b.x},${b.y})`);
+    (g as unknown as { _node: MindNode })._node = n;
+
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("width", String(b.w));
+    rect.setAttribute("height", String(b.h));
+    rect.setAttribute("rx", String(t.rx));
+    const text = document.createElementNS(SVG_NS, "text");
+    text.setAttribute("x", String(t.padX));
+    text.setAttribute("y", String(b.h / 2));
+    text.setAttribute("dominant-baseline", "central");
+    text.textContent = this.label(n);
+    g.append(rect, text);
+
+    if (n.children.length) {
+      // 收合標記：圓點；收合時顯示隱藏的子節點數
+      const fold = document.createElementNS(SVG_NS, "g");
+      fold.addClass("mindmap-studio-fold");
+      // 收合圓點畫在朝外的一側：右側節點在右、左側節點在左（根在右）
+      fold.setAttribute("transform", `translate(${b.side === "left" ? -8 : b.w + 8},${b.h / 2})`);
+      const c = document.createElementNS(SVG_NS, "circle");
+      c.setAttribute("r", "5.5");
+      fold.appendChild(c);
+      if (folded) {
+        const t = document.createElementNS(SVG_NS, "text");
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("dominant-baseline", "central");
+        t.textContent = String(n.children.length);
+        fold.appendChild(t);
+      }
+      fold.addEventListener("mousedown", e => e.stopPropagation());
+      fold.addEventListener("click", e => { e.stopPropagation(); this.toggleFold(n); });
+      g.appendChild(fold);
+    }
+
+    return g;
+  }
+
+  private applyTransform(): void {
+    this.stage.setAttribute("transform", `translate(${this.pan.x},${this.pan.y}) scale(${this.zoom})`);
+  }
+
+  // ── 選取、收合、改字 ────────────────────────────────────────────────────────
+
+  /**
+   * 選取只換樣式、不重畫：重畫會把節點元素整批換掉，雙擊的第二下就點到另一個元素，
+   * 瀏覽器不會觸發 dblclick（使用者回報「點心智圖無法編輯」的原因）。
+   */
+  private select(n: MindNode | null): void {
+    this.selected = n;
+    for (const el of Array.from(this.stage.querySelectorAll(".mindmap-studio-node"))) {
+      el.toggleClass("is-selected", (el as unknown as { _node: MindNode })._node === n);
+    }
+    this.contentEl.focus();
+  }
+
+  private toggleFold(n: MindNode): void {
+    if (!n.children.length) return;
+    if (this.collapsed.has(n)) this.collapsed.delete(n); else this.collapsed.add(n);
+    this.render();
+  }
+
+  /** 在節點上疊一個輸入框；Enter 寫回、Esc 取消；isNew 的空節點取消時刪掉 */
+  private startEdit(n: MindNode, isNew: boolean): void {
+    if (n.kind === "root" || !this.root) return;
+    const b = this.boxes.get(n);
+    if (!b) return;
+    this.input?.remove();
+    const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input", type: "text", value: n.text });
+    // 位置與大小用 CSS 變數（外掛準則：不直接寫 inline style），樣式表負責套用
+    input.setCssProps({
+      "--mm-input-x": `${this.pan.x + b.x * this.zoom}px`,
+      "--mm-input-y": `${this.pan.y + b.y * this.zoom}px`,
+      "--mm-input-w": `${Math.max(b.w * this.zoom, 160)}px`,
+      "--mm-input-h": `${b.h * this.zoom}px`,
+    });
+    this.input = input;
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      input.remove();
+      this.input = null;
+      this.contentEl.focus();
+      const path = this.root && pathOf(this.root, n);
+      if (!path) return;
+      const value = input.value.trim();
+      if (isNew && (!commit || value === "")) await this.apply({ type: "delete", path, expect: n.text });
+      else if (commit && value !== n.text) await this.apply({ type: "rename", path, expect: n.text, text: value });
+    };
+    input.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void finish(true); }
+      if (e.key === "Escape") { e.preventDefault(); void finish(false); }
+    });
+    input.addEventListener("blur", () => void finish(true));
+  }
+
+  // ── 寫回筆記 ────────────────────────────────────────────────────────────────
+
+  /** 套用編輯：在 vault.process 裡以當下最新內容重新定位節點（design.md 決策 5） */
+  private async apply(op: EditOp, thenEdit = false): Promise<void> {
+    if (!this.file) return;
+    let before = "", focus: Path | null = null, reason: string | null = null;
+    let sides: Sides | null = null;
+    // 第一步：內容（Vault.process，寫入當下重新定位節點）
+    await this.app.vault.process(this.file, data => {
+      const r = applyEditCore(data, op);
+      if (!r.ok) { reason = r.reason; return data; }
+      before = data; focus = r.focus;
+      sides = sidesAfterEdit(data, op, r);
+      return r.text;
+    });
+    if (reason === "stale") { new Notice("The note changed in the meantime; this edit was not saved."); return; }
+    if (reason) return;                                   // 做不到的操作（例如沒有兄弟可交換）：不做事
+    // 第二步：左右固定清單用 Obsidian 的 frontmatter API 寫（publish-prep 決策 2）
+    const next = sides as Sides | null;
+    if (next) {
+      await this.app.fileManager.processFrontMatter(this.file, fm => {
+        for (const [side, key] of [["left", "mindmap-left"], ["right", "mindmap-right"]] as const) {
+          if (next[side].length) fm[key] = next[side]; else delete fm[key];
+        }
+      });
+    }
+    // 兩步都完成後才記入復原：復原會整篇寫回編輯前的內容
+    this.history.record(before, await this.app.vault.read(this.file));
+    await this.reload();
+    if (focus && this.root) {
+      const n = (focus as Path).reduce<MindNode | undefined>((x, i) => x?.children[i], this.root);
+      if (n) {
+        // 新節點若落在收合的祖先底下，展開祖先才看得到
+        let p: MindNode | undefined = this.root;
+        for (const i of (focus as Path).slice(0, -1)) { this.collapsed.delete(p!); p = p!.children[i]; }
+        this.collapsed.delete(p!);
+        this.select(n);
+        if (thenEdit) this.startEdit(n, true);
+      }
+    }
+  }
+
+  private async undoRedo(kind: "undo" | "redo"): Promise<void> {
+    if (!this.file) return;
+    const current = await this.app.vault.read(this.file);
+    const r = kind === "undo" ? this.history.undo(current) : this.history.redo(current);
+    if (!r.ok) {
+      new Notice(kind === "undo" ? "Nothing to undo, or the note changed in the meantime." : "Nothing to redo, or the note changed in the meantime.");
+      return;
+    }
+    let changed = false;
+    await this.app.vault.process(this.file, data => {
+      if (data !== current) { changed = true; return data; }
+      return r.text;
+    });
+    if (changed) { this.history.clear(); new Notice("The note changed in the meantime; cannot undo."); }
+  }
+
+  // ── 鍵盤 ────────────────────────────────────────────────────────────────────
+
+  private onKey(e: KeyboardEvent): void {
+    if (this.input || !this.root) return;
+    const action = keyToAction(e);
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void this.run(action);
+  }
+
+  private async run(action: Action): Promise<void> {
+    if (!this.root) return;
+    if (action === "undo" || action === "redo") return this.undoRedo(action);
+    const n = this.selected ?? this.root;
+    const path = pathOf(this.root, n);
+    if (!path) return;
+
+    switch (action) {
+      case "selectUp": case "selectDown": case "selectParent": case "selectChild": {
+        const p = navigate(this.root, path, action, x => this.collapsed.has(x));
+        this.select(p.reduce<MindNode>((x, i) => x.children[i]!, this.root));
+        return;
+      }
+      case "toggleFold": return this.toggleFold(n);
+      case "rename": return this.startEdit(n, false);
+      case "addChild": return this.apply({ type: "addChild", path, expect: n.text, text: "" }, true);
+      case "addSibling": return this.apply({ type: "addSibling", path, expect: n.text, text: "" }, true);
+      case "delete": return this.apply({ type: "delete", path, expect: n.text });
+      default: return this.apply({ type: action, path, expect: n.text });
+    }
+  }
+
+  // ── 平移、縮放、拖放 ────────────────────────────────────────────────────────
+
+  private onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    const rect = this.svg.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const next = Math.min(3, Math.max(0.2, this.zoom * Math.exp(-e.deltaY * 0.0015)));
+    // 以游標為中心：游標下的那一點縮放前後位置不變
+    this.pan.x = mx - ((mx - this.pan.x) * next) / this.zoom;
+    this.pan.y = my - ((my - this.pan.y) * next) / this.zoom;
+    this.zoom = next;
+    this.applyTransform();
+  }
+
+  private nodeAt(target: EventTarget | null): MindNode | null {
+    const g = (target as Element | null)?.closest?.(".mindmap-studio-node");
+    return g ? (g as unknown as { _node: MindNode })._node : null;
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    if (e.button !== 0 || this.input || !this.root) return;
+    const start = { x: e.clientX, y: e.clientY };
+    const hit = this.nodeAt(e.target);
+    const panFrom = { ...this.pan };
+    let dragging = false;
+
+    // 拖曳期間的判定一律用「開始那一刻」的版面（drag-reorder design 決策 7）
+    const root = this.root, text = this.text, title = this.file?.basename ?? "";
+    const origBoxes = new Map(this.boxes);
+    const hitBox = hit ? origBoxes.get(hit)! : null;
+    const excluded = new Set<MindNode>();
+    if (hit) { const walk = (x: MindNode) => { excluded.add(x); x.children.forEach(walk); }; walk(hit); }
+    const srcPath = hit ? pathOf(root, hit) : null;
+    const foldKeys = this.keysOf(this.collapsed);
+
+    let current: { key: string; op: Extract<EditOp, { type: "drop" }> | null } = { key: "", op: null };
+    let floating: SVGGElement | null = null;
+
+    const toLayout = (cx: number, cy: number) => {
+      const r = this.svg.getBoundingClientRect();
+      return { x: (cx - r.left - this.pan.x) / this.zoom, y: (cy - r.top - this.pan.y) / this.zoom };
+    };
+
+    /** 被拖的節點跟著游標（半透明），畫在最上層、不擋滑鼠 */
+    const drawFloating = (dx: number, dy: number) => {
+      floating?.remove();
+      if (!hit || !hitBox) return;
+      floating = this.drawNode(hit, { ...hitBox, x: hitBox.x + dx / this.zoom, y: hitBox.y + dy / this.zoom }, false);
+      floating.addClass("is-dragging");
+      // 不擋滑鼠：交給 .is-dragging 的 pointer-events: none
+      this.stage.appendChild(floating);
+    };
+
+    /** 依落點重畫：可放置畫「放下後的樹」，不可放置畫原圖並標紅 */
+    const update = (ev: MouseEvent) => {
+      const p = toLayout(ev.clientX, ev.clientY);
+      const t = findSlot(root, origBoxes, p, {
+        excluded: n => excluded.has(n), isCollapsed: n => this.collapsed.has(n),
+        dragKind: hit!.kind === "heading" ? "heading" : "list", maxReach: this.gaps.hGap * 3,
+      });
+      const tPath = t ? pathOf(root, t.node) : null;
+      const key = t && tPath ? `${tPath.join(".")}|${t.position}` : "";
+      if (key === current.key) return;
+      const ok = !!(t && tPath && srcPath && dropCheck(root, srcPath, tPath, t.position));
+      // 會成為第一層節點時記下要固定的那一側（pinned-sides 決策 5）
+      let side: "left" | "right" | undefined;
+      if (this.settings.direction === "right") side = undefined;           // 只往右：不記左右
+      else if (t && t.node === root && t.position === "inside") {
+        const rb = origBoxes.get(root)!;
+        side = p.x < rb.x + rb.w / 2 ? "left" : "right";
+      } else if (t && t.position !== "inside" && root.children.includes(t.node)) {
+        side = origBoxes.get(t.node)?.side;
+      }
+      const op: Extract<EditOp, { type: "drop" }> | null = ok && t && tPath && srcPath
+        ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition, side,
+            // 其他第一層節點凍結在目前畫面上的那一側（pinned-sides 決策 7）
+            freeze: side ? Object.fromEntries(root.children.filter(c => c !== hit && origBoxes.get(c)?.side)
+              .map(c => [c.text, origBoxes.get(c)!.side!])) : undefined }
+        : null;
+      const pv = op ? previewDrop(text, title, op) : null;
+      current = { key, op: pv ? op : null };
+      if (pv) {
+        // 照 GitMind：目標位置只畫被拖的節點本身（視為收合），原位置留橙色小標記
+        const folded = carryOver(foldKeys, pv.root);
+        this.placeholder = srcPath ? withPlaceholder(pv.root, root, srcPath, pv.moved) : null;
+        this.draw(pv.root, n => n === pv.moved || folded.has(n), { preview: new Set([pv.moved]) }, readSides(pv.text));
+      } else {
+        this.placeholder = null;
+        this.draw(root, n => this.collapsed.has(n), { dropNo: t ? t.node : null });
+      }
+    };
+
+    const move = (ev: MouseEvent) => {
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      dragging = true;
+      if (!hit) { this.pan = { x: panFrom.x + dx, y: panFrom.y + dy }; this.applyTransform(); return; }
+      if (hit.kind === "root") return;
+      update(ev);
+      drawFloating(dx, dy);
+    };
+
+    const cleanup = () => {
+      this.placeholder = null;
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      window.removeEventListener("keydown", esc, true);
+    };
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanup();
+      this.render();                                    // 取消：畫回原圖
+    };
+    const up = () => {
+      cleanup();
+      if (!dragging) {
+        this.select(hit);
+        // 雙擊（第二下的 mousedown，detail = 2）進入改字；自己判斷，不靠 dblclick 事件
+        if (hit && e.detail >= 2) this.startEdit(hit, false);
+        return;
+      }
+      if (!hit || hit.kind === "root") return;
+      if (current.op) void this.apply(current.op);
+      else this.render();                               // 不可放置或拖到空白：畫回原圖
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    window.addEventListener("keydown", esc, true);
+  }
+}

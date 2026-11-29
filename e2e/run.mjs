@@ -1,0 +1,569 @@
+/**
+ * 端對端測試：在真的 Obsidian（AppImage）裡跑外掛，用 CDP 操作並檢查寫回筆記的內容。
+ *
+ * 全部用臨時目錄：臨時 vault、臨時的 Obsidian 設定資料夾（--user-data-dir），
+ * 不碰使用者的 vault 與 ~/.config/obsidian。需要先 npm run build。
+ *   npm run e2e            （OBSIDIAN_APPIMAGE 可指定 AppImage 路徑）
+ */
+import { spawn } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const APPIMAGE = process.env.OBSIDIAN_APPIMAGE ?? `${process.env.HOME}/Applications/Obsidian-1.15.1.AppImage`;
+const PORT = 9300 + Math.floor(Math.random() * 500);
+const ROOT = mkdtempSync(join(tmpdir(), "mindmap-studio-e2e-"));
+const VAULT = join(ROOT, "vault"), UD = join(ROOT, "userdata"), SHOTS = process.env.E2E_SHOTS ?? join(ROOT, "shots");
+
+const NOTE = "測試.md";
+const INITIAL = "# 專案\n- 需求\n  - 訪談\n- 設計\n## 時程\n- [ ] 第一週\n";
+
+// ── 臨時 vault 與設定 ─────────────────────────────────────────────────────────
+mkdirSync(join(VAULT, ".obsidian/plugins/mindmap-studio"), { recursive: true });
+mkdirSync(UD, { recursive: true });
+mkdirSync(SHOTS, { recursive: true });
+for (const f of ["main.js", "manifest.json", "styles.css"]) cpSync(f, join(VAULT, ".obsidian/plugins/mindmap-studio", f));
+writeFileSync(join(VAULT, ".obsidian/community-plugins.json"), JSON.stringify(["mindmap-studio"]));
+writeFileSync(join(VAULT, NOTE), INITIAL);
+const NOTE2 = "兩邊.md";
+// 第一層高度 A50、B20、C50、D20 → 分界在 A、B 之後：A B 在右，C D 在左
+const INITIAL2 = "- A\n  - a1\n  - a2\n- B\n- C\n  - c1\n  - c2\n- D\n";
+writeFileSync(join(VAULT, NOTE2), INITIAL2);
+const NOTE3 = "固定.md";
+// 重現使用者截圖：Video 有 7 個子節點最高，自動平衡會把它放在左邊
+const INITIAL3 = "- 動作\n  - **一手叉腰**\n  - 頭往另一邊倒\n  - 手掌\n  - 整隻手臂\n  - 每天 5 組\n- 作用\n- Video\n" +
+  [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
+writeFileSync(join(VAULT, NOTE3), INITIAL3);
+const NOTE4 = "標題.md";
+// 使用者實際的筆記結構：第一層是三個 # 標題，Video 最高 → 自動在左
+const INITIAL4 = "---\ntags: x\n---\n說明\n# 動作\n" + [1, 2, 3, 4, 5].map(i => `${i}. 步驟 ${i}\n`).join("") +
+  "# 作用\n段落\n# Video\n" + [1, 2, 3, 4, 5, 6, 7].map(i => `- 片段 ${i}\n`).join("");
+writeFileSync(join(VAULT, NOTE4), INITIAL4);
+writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
+
+const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
+  "--no-sandbox", `--user-data-dir=${UD}`, `--remote-debugging-port=${PORT}`],
+  { env: { ...process.env, APPIMAGE_EXTRACT_AND_RUN: "1" }, stdio: "ignore", detached: true });
+
+const results = [];
+const check = (name, ok, detail = "") => { results.push({ name, ok }); console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : `\n    ${detail}`}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let browser;
+try {
+  // 等 CDP 起來
+  for (let i = 0; i < 60; i++) {
+    try { await fetch(`http://127.0.0.1:${PORT}/json/version`); break; } catch { await sleep(1000); }
+  }
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  let page;
+  for (let i = 0; i < 60 && !page; i++) {
+    page = browser.contexts().flatMap(c => c.pages()).find(p => p.url().includes("index.html"));
+    if (!page) await sleep(1000);
+  }
+  if (!page) throw new Error("找不到 Obsidian 的 vault 視窗");
+  await page.waitForFunction(() => window.app?.workspace?.layoutReady, null, { timeout: 60000 });
+
+  // 第一次開有外掛的 vault 會問要不要信任作者
+  const trust = page.getByRole("button", { name: /Trust author|信任/ });
+  if (await trust.count()) await trust.first().click();
+  await page.waitForFunction(() => window.app.plugins.enabledPlugins.has("mindmap-studio"), null, { timeout: 30000 })
+    .then(() => check("外掛載入並啟用", true), e => check("外掛載入並啟用", false, String(e)));
+
+  const read = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE);
+  const nodes = () => page.locator(".mindmap-studio-node");
+  const node = text => page.locator(".mindmap-studio-node", { has: page.locator("text", { hasText: new RegExp(`^(☐ |☑ )?${text}$`) }) });
+
+  // 開筆記 → 執行指令
+  // Obsidian 剛開新 vault 時偶爾會自己重載一次，正在跑的 evaluate 會被丟掉：
+  // 把「開筆記 → 等它成為作用中檔案 → 執行指令 → 等圖畫出來」整段一起重試
+  let cmd = false;
+  for (let i = 0; ; i++) {
+    try {
+      await page.waitForFunction(() => window.app?.workspace?.layoutReady, null, { timeout: 30000 });
+      await page.evaluate(async p => {
+        const leaf = window.app.workspace.getLeaf();
+        await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+        window.app.workspace.setActiveLeaf(leaf, { focus: true });
+      }, NOTE);
+      // 指令的 checkCallback 看的是「目前作用中的檔案」，要等 Obsidian 真的切過去
+      await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE, { timeout: 10000 });
+      cmd = await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+      await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
+      break;
+    } catch (e) {
+      if (i >= 4) throw e;
+      await sleep(1500);
+    }
+  }
+  check("指令「Open current note as mindmap」存在且可執行", cmd === true);
+  check("介面英文：指令名稱與分頁標題", await page.evaluate(() =>
+    window.app.commands.commands["mindmap-studio:open-current-note"]?.name.endsWith("Open current note as mindmap") &&
+    window.app.workspace.getLeavesOfType("mindmap-studio-view")[0]?.getDisplayText().startsWith("Mindmap: ")));
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await sleep(500);
+  check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length) === 1);
+  await sleep(500);
+  check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);
+  check("根節點顯示檔名", (await page.locator(".mindmap-studio-node.is-root text").textContent()) === "測試");
+  check("待辦節點顯示 ☐", (await node("第一週").count()) === 1);
+  await page.screenshot({ path: join(SHOTS, "1-open.png") });
+
+  // 改字：點選 → F2 → 輸入 → Enter
+  await node("訪談").click();
+  await page.keyboard.press("F2");
+  await page.locator(".mindmap-studio-input").fill("使用者訪談");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("F2 改字寫回筆記（只改那一行）", (await read()) === INITIAL.replace("  - 訪談", "  - 使用者訪談"), await read());
+
+  // 雙擊改字（使用者回報「點心智圖無法編輯」）
+  await node("需求").dblclick();
+  const dblInput = await page.locator(".mindmap-studio-input").count();
+  check("雙擊節點出現改字輸入框", dblInput === 1);
+  if (dblInput) {
+    await page.locator(".mindmap-studio-input").fill("需求清單");
+    await page.keyboard.press("Enter");
+    await sleep(600);
+    check("雙擊改字寫回筆記", (await read()).includes("- 需求清單\n"), await read());
+    // 改回來，後面的步驟才對得上
+    await node("需求清單").click();
+    await page.keyboard.press("F2");
+    await page.locator(".mindmap-studio-input").fill("需求");
+    await page.keyboard.press("Enter");
+    await sleep(600);
+  }
+
+  // Tab 新增子節點並輸入
+  await node("設計").click();
+  await page.keyboard.press("Tab");
+  await page.locator(".mindmap-studio-input").waitFor();
+  await page.keyboard.type("原型");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("Tab 新增子節點（沿用兩格縮排）", (await read()).includes("- 設計\n  - 原型\n"), await read());
+
+  // Alt+↑ 交換
+  await node("設計").click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await sleep(600);
+  check("Alt+↑ 與前一個兄弟交換（子樹一起走）", (await read()).startsWith("# 專案\n- 設計\n  - 原型\n- 需求\n  - 使用者訪談\n"), await read());
+
+  // 復原
+  await page.keyboard.press("Control+z");
+  await sleep(600);
+  check("Ctrl+Z 復原交換", (await read()).startsWith("# 專案\n- 需求\n  - 使用者訪談\n- 設計\n"), await read());
+
+  // 收合
+  const before = await nodes().count();
+  await node("專案").click();
+  await page.keyboard.press(" ");
+  await sleep(300);
+  check("空白鍵收合子樹（筆記不變）", (await nodes().count()) < before && (await read()).includes("# 專案"), `收合後 ${await nodes().count()} / ${before}`);
+  await page.screenshot({ path: join(SHOTS, "2-folded.png") });
+  await page.keyboard.press(" ");
+  await sleep(300);
+
+  // 從編輯器端修改 → 圖跟著更新
+  await page.evaluate(async p => {
+    const f = window.app.vault.getAbstractFileByPath(p);
+    await window.app.vault.modify(f, (await window.app.vault.read(f)) + "- [x] 第二週\n");
+  }, NOTE);
+  await sleep(800);
+  check("筆記被別處修改後，圖上出現新節點", (await node("第二週").count()) === 1);
+
+  // 拖放前先縮小到整張圖都在視窗裡：手動算的滑鼠座標不會自動捲動，節點在視窗外就按不到
+  console.log(`    視窗 ${await page.evaluate(() => `${innerWidth}×${innerHeight}`)}`);
+  const svgBox = await page.locator(".mindmap-studio-svg").boundingBox();
+  await page.mouse.move(svgBox.x + 20, svgBox.y + svgBox.height / 2);
+  await page.mouse.wheel(0, 400);
+  await sleep(300);
+
+  // 拖放：把「第二週」拖到「需求」上
+  const src = await node("第二週").boundingBox(), dst = await node("需求").boundingBox();
+  await page.mouse.move(src.x + src.width / 2, src.y + src.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(src.x + 20, src.y + 10, { steps: 5 });
+  await page.mouse.move(dst.x + dst.width / 2, dst.y + dst.height / 2, { steps: 10 });
+  const okMark = await page.locator(".mindmap-studio-node.is-preview").count() >= 1 ? 1 : 0;
+  await page.mouse.up();
+  await sleep(700);
+  check("拖曳中出現放下後的預覽", okMark === 1);
+  check("拖放：待辦清單項目成為「需求」的子節點", (await read()).includes("- 需求\n  - 使用者訪談\n  - [x] 第二週\n"), await read());
+
+  // 標題不能拖進清單
+  const h = await node("時程").boundingBox(), l = await node("設計").boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 20, h.y + 10, { steps: 5 });
+  await page.mouse.move(l.x + l.width / 2, l.y + l.height / 2, { steps: 10 });
+  const noMark = await page.locator(".is-drop-no").count();
+  const textBefore = await read();
+  await page.mouse.up();
+  await sleep(500);
+  check("標題拖到清單上顯示不可放置，放開後筆記不變", noMark === 1 && (await read()) === textBefore);
+
+  // Delete
+  await node("原型").click();
+  await page.keyboard.press("Delete");
+  await sleep(600);
+  check("Delete 刪除節點", !(await read()).includes("原型"), await read());
+
+  // ── drag-reorder：拖到上緣／下緣排序，放開前先預覽 ──────────────────────
+  const rectOf = async text => node(text).locator("rect").boundingBox();
+  const dragTo = async (from, to, edge, { release = true } = {}) => {
+    const a = await rectOf(from), b = await rectOf(to);
+    // 以節點高度的比例指上緣／下緣：縮小顯示時固定 3px 會落進中間區段
+    const ty = edge === "top" ? b.y + b.height * 0.12 : edge === "bottom" ? b.y + b.height * 0.88 : b.y + b.height / 2;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + a.width / 2 + 15, a.y + a.height / 2 + 5, { steps: 4 });
+    await page.mouse.move(b.x + b.width / 2, ty, { steps: 10 });
+    await sleep(250);
+    if (release) { await page.mouse.up(); await sleep(700); }
+  };
+  const preview = () => page.locator(".mindmap-studio-node.is-preview");
+  /** 讀 frontmatter 的值（Obsidian 用 processFrontMatter 寫，格式會正規化，所以比值不比字） */
+  const fm = async p => {
+    await sleep(300);
+    return page.evaluate(p => window.app.metadataCache.getFileCache(window.app.vault.getAbstractFileByPath(p))?.frontmatter ?? {}, p);
+  };
+  const body = t => t.replace(/^---\n[\s\S]*?\n---\n/, "");
+
+  const s0 = await read();
+  // A：「設計」拖到「需求」上緣 → 放開前出現預覽且位置在需求之前，筆記未變
+  await dragTo("設計", "需求", "top", { release: false });
+  const pv = await preview().count();
+  const pvText = pv ? await preview().first().locator("text").textContent() : "";
+  const pvBox = pv ? await preview().first().locator("rect").boundingBox() : null;
+  const reqBox = await rectOf("需求");
+  check("drag-reorder：放開前出現預覽節點（預覽色）", pv >= 1 && pvText === "設計", `預覽 ${pv} 個：${pvText}`);
+  check("drag-reorder：預覽位置在目標之前", !!pvBox && pvBox.y < reqBox.y, JSON.stringify({ pvBox, reqBox }));
+  check("drag-reorder：預覽時筆記尚未改變", (await read()) === s0);
+  await page.screenshot({ path: join(SHOTS, "4-preview.png") });
+  await page.mouse.up();
+  await sleep(700);
+  check("drag-reorder：放開後插在目標之前（與預覽一致）", (await read()).startsWith("# 專案\n- 設計\n- 需求\n"), await read());
+  check("drag-reorder：放開後預覽樣式消失", (await preview().count()) === 0);
+
+  // B：「第一週」（時程底下）拖到「使用者訪談」下緣 → 插在它之後、改用它的縮排
+  await dragTo("第一週", "使用者訪談", "bottom");
+  check("drag-reorder：跨分支插在目標之後並改縮排", (await read()).includes("  - 使用者訪談\n  - [ ] 第一週\n"), await read());
+
+  // C：清單拖到標題上緣 → 不可放置、沒有預覽、放開後不變
+  const s1 = await read();
+  await dragTo("設計", "時程", "top", { release: false });
+  check("drag-reorder：清單拖到標題旁不顯示預覽並標示不可放置",
+    (await preview().count()) === 0 && (await page.locator(".is-drop-no").count()) === 1);
+  await page.mouse.up();
+  await sleep(500);
+  check("drag-reorder：不可放置時放開筆記不變", (await read()) === s1);
+
+  // D：拖到空白處 → 取消，畫面回原狀
+  const d = await rectOf("設計"), svgB = await page.locator(".mindmap-studio-svg").boundingBox();
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(d.x + 30, d.y + 30, { steps: 4 });
+  await page.mouse.move(svgB.x + svgB.width - 15, svgB.y + svgB.height - 15, { steps: 8 });
+  await sleep(200);
+  await page.mouse.up();
+  await sleep(500);
+  check("drag-reorder：拖到空白處放開＝取消", (await read()) === s1 && (await preview().count()) === 0);
+
+  // ── 照 GitMind 影片：空白處落點、預覽不含子節點、原位置橙色標記 ──────────
+  // E：拖「需求」（有子節點）到「設計」上緣但不放開 → 預覽只有節點本身、原位置有橙色標記；Esc 取消
+  const s2 = await read();
+  await dragTo("需求", "設計", "top", { release: false });
+  check("GitMind：預覽只畫被拖節點本身，不畫它的子節點", (await preview().count()) === 1 && (await node("使用者訪談").count()) === 0,
+    `預覽 ${await preview().count()}、使用者訪談 ${await node("使用者訪談").count()}`);
+  check("GitMind：原位置顯示橙色小標記", (await page.locator(".mindmap-studio-placeholder").count()) === 1);
+  await page.screenshot({ path: join(SHOTS, "5-gitmind-preview.png") });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await sleep(500);
+  check("GitMind：Esc 取消後筆記不變、子節點與畫面恢復",
+    (await read()) === s2 && (await node("使用者訪談").count()) === 1 && (await page.locator(".mindmap-studio-placeholder").count()) === 0);
+
+  // F：把「設計」拖到「需求」右側、它的子節點左方的空白處（高度在第一個子節點之上）→ 成為需求的第一個子節點
+  const req = await rectOf("需求"), kid = await rectOf("使用者訪談"), dsn = await rectOf("設計");
+  await page.mouse.move(dsn.x + dsn.width / 2, dsn.y + dsn.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dsn.x + 30, dsn.y + 20, { steps: 4 });
+  const gapX = (req.x + req.width + kid.x) / 2;
+  await page.mouse.move(gapX, kid.y - 2, { steps: 10 });
+  await sleep(250);
+  const onEmpty = await page.evaluate(([x, y]) => !document.elementFromPoint(x, y)?.closest(".mindmap-studio-node"), [gapX, kid.y - 2]);
+  check("GitMind：游標在空白處（不在任何節點上）也出現預覽", onEmpty && (await preview().count()) === 1);
+  await page.mouse.up();
+  await sleep(700);
+  check("GitMind：空白處放開 → 插在該父節點對應的子節點之間", (await read()).includes("- 需求\n  - 設計\n  - 使用者訪談\n"), await read());
+
+  // 滾輪縮放與拖曳平移
+  const t0 = await page.locator(".mindmap-studio-svg > g").getAttribute("transform");
+  const box = await page.locator(".mindmap-studio-svg").boundingBox();
+  await page.mouse.move(box.x + box.width - 30, box.y + box.height - 30);
+  await page.mouse.wheel(0, -300);
+  await sleep(200);
+  const t1 = await page.locator(".mindmap-studio-svg > g").getAttribute("transform");
+  check("滾輪縮放", t0 !== t1 && /scale\((?!1\))/.test(t1), `${t0} → ${t1}`);
+  await page.screenshot({ path: join(SHOTS, "3-final.png") });
+
+  console.log(`\n最後的筆記內容：\n${await read()}`);
+
+  // ── balanced-layout：第一層左右自動平衡 ──────────────────────────────────
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
+    // 剛關掉的是作用中的窗格，getLeaf() 可能回那個已關的窗格：直接用現有的 Markdown 窗格
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE2);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE2);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
+  await sleep(500);
+  const read2 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE2);
+  const rootR = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  const [ra, rb, rc, rd, rc1] = await Promise.all(["A", "B", "C", "D", "c1"].map(t => rectOf(t)));
+  check("balanced：A、B 在根右側", ra.x > rootR.x + rootR.width && rb.x > rootR.x + rootR.width);
+  check("balanced：C、D 在根左側", rc.x + rc.width < rootR.x && rd.x + rd.width < rootR.x, JSON.stringify({ rootR, rc, rd }));
+  check("balanced：左側子節點往左展開（c1 在 C 左邊）", rc1.x + rc1.width < rc.x);
+  check("balanced：整張圖水平置中", await page.evaluate(() => {
+    const svg = document.querySelector(".mindmap-studio-svg").getBoundingClientRect();
+    const rects = [...document.querySelectorAll(".mindmap-studio-node rect")].map(r => r.getBoundingClientRect());
+    const minX = Math.min(...rects.map(r => r.left)), maxX = Math.max(...rects.map(r => r.right));
+    return Math.abs((minX + maxX) / 2 - (svg.left + svg.width / 2)) < 20;
+  }));
+  const foldC = await node("C").locator(".mindmap-studio-fold circle").boundingBox();
+  check("balanced：左側節點的收合圓點畫在左邊", !!foldC && foldC.x + foldC.width <= rc.x + 1, JSON.stringify({ foldC, rc }));
+  const edgeOk = await page.evaluate(() => {
+    // 每條連線的兩端都要貼著節點：左側節點的線從父節點左緣接到子節點右緣
+    const svgEdges = [...document.querySelectorAll(".mindmap-studio-edge")];
+    return svgEdges.every(e => /^M-?[\d.]+,-?[\d.]+ C/.test(e.getAttribute("d") ?? ""));
+  });
+  const cEdgeX = await page.evaluate(() => {
+    const nodes = [...document.querySelectorAll(".mindmap-studio-node")];
+    const c = nodes.find(n => n.textContent === "C"), c1 = nodes.find(n => n.textContent === "c1");
+    const box = el => el.querySelector("rect").getBoundingClientRect();
+    const end = [...document.querySelectorAll(".mindmap-studio-edge")].map(e => e.getBoundingClientRect())
+      .find(r => Math.abs(r.left - box(c1).right) < 2 && Math.abs(r.right - box(c).left) < 2);
+    return !!end;
+  });
+  check("balanced：左側連線從父節點左緣接到子節點右緣", edgeOk && cEdgeX);
+  // ── pro-style：沉穩商務樣式 ───────────────────────────────────────────────
+  await page.locator(".mindmap-studio-svg").click({ position: { x: 5, y: 5 } });   // 取消選取，外框不干擾
+  await sleep(200);
+  const st = await page.evaluate(() => {
+    const q = s => [...document.querySelectorAll(s)];
+    const cs = el => getComputedStyle(el);
+    const root = document.querySelector(".mindmap-studio-node.is-root rect");
+    const d1 = q(".mindmap-studio-node.is-d1");
+    const deep = q(".mindmap-studio-node.is-deep");
+    const e1 = q(".mindmap-studio-edge.is-d1"), eDeep = q(".mindmap-studio-edge:not(.is-d1)");
+    const fits = q(".mindmap-studio-node").every(g => {
+      const t = g.querySelector("text").getBoundingClientRect(), r = g.querySelector("rect").getBoundingClientRect();
+      return t.left >= r.left - 0.5 && t.right <= r.right + 0.5;
+    });
+    return {
+      rootFill: cs(root).fill,
+      d1Weight: d1.length ? Number(cs(d1[0].querySelector("text")).fontWeight) : 0,
+      deepWeight: deep.length ? Number(cs(deep[0].querySelector("text")).fontWeight) : 0,
+      e1Width: e1.length ? parseFloat(cs(e1[0]).strokeWidth) : 0,
+      eDeepWidth: eDeep.length ? parseFloat(cs(eDeep[0]).strokeWidth) : 0,
+      noBorder: d1.length > 0 && deep.length > 0 && [...d1, ...deep].every(g => cs(g.querySelector("rect")).stroke === "none" || parseFloat(cs(g.querySelector("rect")).strokeWidth) === 0),
+      fits,
+    };
+  });
+  check("pro-style：根節點深藍底", st.rootFill === "rgb(47, 74, 109)", JSON.stringify(st));
+  check("pro-style：第一層粗體、深層一般字重", st.d1Weight >= 600 && st.deepWeight > 0 && st.deepWeight < 600, JSON.stringify(st));
+  check("pro-style：第一層連線比深層粗", st.e1Width > st.eDeepWidth && st.eDeepWidth > 0, JSON.stringify(st));
+  check("pro-style：卡片沒有框線", st.noBorder, JSON.stringify(st));
+  check("pro-style：每個節點的文字都在卡片內（量測與顯示字級一致）", st.fits);
+  const darkFill = await page.evaluate(() => {
+    document.body.classList.add("theme-dark"); document.body.classList.remove("theme-light");
+    const fill = getComputedStyle(document.querySelector(".mindmap-studio-node.is-d1 rect")).fill;
+    document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light");
+    const m = fill.match(/\d+/g)?.map(Number) ?? [255, 255, 255];
+    return (m[0] * 0.299 + m[1] * 0.587 + m[2] * 0.114);
+  });
+  check("pro-style：深色主題卡片為深色", darkFill < 90, `亮度 ${darkFill}`);
+  await page.screenshot({ path: join(SHOTS, "6-balanced.png") });
+
+  // 左側空白處：把 B 拖到 C 與 c1 之間的空白、高度在 c1 之上 → 成為 C 的第一個子節點
+  const sB = await read2();
+  const bb = await rectOf("B");
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bb.x + 20, bb.y + 15, { steps: 4 });
+  const gx = (rc1.x + rc1.width + rc.x) / 2;
+  await page.mouse.move(gx, rc1.y - 2, { steps: 12 });
+  await sleep(250);
+  check("balanced：左側空白處出現預覽", (await preview().count()) === 1 && (await read2()) === sB);
+  await page.mouse.up();
+  await sleep(700);
+  check("balanced：左側空白處放開 → 成為 C 的第一個子節點", (await read2()).includes("- C\n  - B\n  - c1\n"), await read2());
+
+  // 拖到另一側：復原後，把右側的 A 拖到左側 D 的上緣 → 筆記第一層順序變成 B C A D
+  await page.keyboard.press("Control+z");
+  await sleep(700);
+  check("balanced：復原回原狀", (await read2()) === INITIAL2, await read2());
+  await dragTo("A", "D", "top");
+  const fm2 = await fm(NOTE2);
+  check("balanced＋pinned：拖到另一側＝調整第一層順序，並在 frontmatter 固定到該側",
+    body(await read2()) === "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n" &&
+    JSON.stringify(fm2["mindmap-left"]) === '["C","A","D"]' && JSON.stringify(fm2["mindmap-right"]) === '["B"]', JSON.stringify(fm2) + "\n" + await read2());
+
+  // ── pinned-sides：拖到哪側就固定在哪側（記在 frontmatter）──────────────────
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE3);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE3);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
+  await sleep(500);
+  const read3 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE3);
+  const nodeTexts = await page.locator(".mindmap-studio-node text").allTextContents();
+  check("pinned：粗體記號不顯示（**一手叉腰** → 一手叉腰）", nodeTexts.includes("一手叉腰") && !nodeTexts.some(t => t.includes("**")), JSON.stringify(nodeTexts));
+  const rootP = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  const vid = await rectOf("Video");
+  check("pinned：前提——Video 原本被自動分到左側", vid.x + vid.width < rootP.x);
+  // 把 Video 拖到右側「作用」的上緣 → 插在 動作 與 作用 之間、固定在右
+  const act = await rectOf("作用");
+  await page.mouse.move(vid.x + vid.width / 2, vid.y + vid.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(vid.x + 20, vid.y + 10, { steps: 4 });
+  await page.mouse.move(act.x + act.width / 2, act.y + 3, { steps: 14 });
+  await sleep(300);
+  const pvR = (await preview().count()) ? await preview().first().locator("rect").boundingBox() : null;
+  const rootNow = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  check("pinned：預覽中 Video 出現在右側", !!pvR && pvR.x > rootNow.x + rootNow.width, JSON.stringify({ pvR, rootNow }));
+  await page.mouse.up();
+  await sleep(800);
+  const t3 = await read3();
+  const fm3 = await fm(NOTE3);
+  check("pinned：frontmatter 記錄被拖的 Video，其他節點也凍結在原本的一側", JSON.stringify(fm3["mindmap-right"]) === '["動作","Video","作用"]' && !fm3["mindmap-left"], JSON.stringify(fm3));
+  const vid2 = await rectOf("Video"), root2 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  check("pinned：放開後 Video 留在右側（重新平衡也不會跑回左邊）", vid2.x > root2.x + root2.width, JSON.stringify({ vid2, root2 }));
+  const clips = [1, 2, 3, 4, 5, 6, 7].map(i => `  - 片段 ${i}\n`).join("");
+  check("pinned：內文只多了 frontmatter，第一層順序變成 動作、Video、作用",
+    t3.endsWith(INITIAL3.replace("- 作用\n- Video\n" + clips, "- Video\n" + clips + "- 作用\n")), t3);
+
+  // ── pinned-sides 修訂：使用者實際情境（標題）——Video 拖到右邊，其他節點不換邊 → 三個都在右 ──
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf(true);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE4);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE4);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
+  await sleep(500);
+  const read4 = () => page.evaluate(p => window.app.vault.adapter.read(p), NOTE4);
+  const r4 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  const v4 = await rectOf("Video"), z4 = await rectOf("作用");
+  check("freeze：前提——Video 在左、作用在右", v4.x + v4.width < r4.x && z4.x > r4.x + r4.width, JSON.stringify({ v4, z4, r4 }));
+  await page.mouse.move(v4.x + v4.width / 2, v4.y + v4.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(v4.x + 20, v4.y + 10, { steps: 4 });
+  await page.mouse.move(z4.x + z4.width / 2, z4.y + z4.height - 3, { steps: 14 });
+  await sleep(300);
+  await page.mouse.up();
+  await sleep(800);
+  const r4b = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  const sidesNow = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r4b.x + r4b.width));
+  check("freeze：Video 拖到右邊後，三個第一層節點都在右邊", sidesNow.every(Boolean), JSON.stringify(sidesNow));
+  const t4 = await read4();
+  const fm4 = await fm(NOTE4);
+  check("freeze：frontmatter 三個都記在右側、其他欄位的值不變", JSON.stringify(fm4["mindmap-right"]) === '["動作","作用","Video"]' && fm4.tags === "x", JSON.stringify(fm4));
+  // 兩步寫入（內容＋processFrontMatter）後，Ctrl+Z 一次就整篇回到拖曳前
+  await page.locator(".mindmap-studio-svg").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z");
+  await sleep(800);
+  check("publish-prep：拖曳換邊後 Ctrl+Z 一次還原內容與 frontmatter", (await read4()) === INITIAL4, await read4());
+
+  // ── settings：設定頁與即時套用 ─────────────────────────────────────────────
+  const plugin = "window.app.plugins.plugins['mindmap-studio']";
+  await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("mindmap-studio"); });
+  await sleep(500);
+  // Obsidian 1.15 的設定頁不一定是 .modal：直接從我們設定頁自己的容器讀
+  const names = await page.evaluate(() => [...window.app.setting.activeTab.containerEl.querySelectorAll(".setting-item-name")].map(e => e.textContent));
+  check("settings：設定頁有六個選項（英文）", ["Layout", "Open in", "Fit on open", "Theme", "Font size", "Spacing"].every(n => names.includes(n)), JSON.stringify(names));
+  const pick = async (name, value) => {
+    const ok = await page.evaluate(([name, value]) => {
+      const item = [...window.app.setting.activeTab.containerEl.querySelectorAll(".setting-item")]
+        .find(i => i.querySelector(".setting-item-name")?.textContent === name);
+      const sel = item?.querySelector("select");
+      if (!sel) return false;
+      sel.value = value;
+      sel.dispatchEvent(new Event("change"));
+      return true;
+    }, [name, value]);
+    if (!ok) throw new Error(`設定頁找不到「${name}」的下拉選單`);
+    await sleep(400);
+  };
+  // 只往右
+  await pick("Layout", "right");
+  await page.evaluate(() => window.app.setting.close());
+  await sleep(500);
+  const r5 = await page.locator(".mindmap-studio-node.is-root rect").boundingBox();
+  const allRight = await Promise.all(["動作", "作用", "Video"].map(async t => (await rectOf(t)).x > r5.x + r5.width));
+  check("settings：改成只往右，已開的圖立即全部在右", allRight.every(Boolean), JSON.stringify(allRight));
+  const before5 = JSON.stringify(await fm(NOTE4));
+  await dragTo("Video", "動作", "top");
+  const after5 = await read4();
+  check("settings：只往右時拖曳不改 frontmatter 的左右清單", JSON.stringify(await fm(NOTE4)) === before5 && after5.includes("# Video\n"), after5.slice(0, 160));
+  // 彩色分支＋字級大
+  await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("mindmap-studio"); });
+  await sleep(400);
+  await pick("Theme", "colorful");
+  await pick("Font size", "large");
+  await page.evaluate(() => window.app.setting.close());
+  await sleep(500);
+  const colors = await page.evaluate(() => [...document.querySelectorAll(".mindmap-studio-node.is-d1 rect")].map(r => getComputedStyle(r).fill));
+  check("settings：彩色分支——第一層分支各自不同色", colors.length === 3 && new Set(colors).size === 3, JSON.stringify(colors));
+  const fitsLarge = await page.evaluate(() => [...document.querySelectorAll(".mindmap-studio-node")].every(g => {
+    const t = g.querySelector("text").getBoundingClientRect(), r = g.querySelector("rect").getBoundingClientRect();
+    return t.left >= r.left - 0.5 && t.right <= r.right + 0.5;
+  }));
+  const rootSize = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".mindmap-studio-node.is-root text")).fontSize));
+  check("settings：字級大——文字變大且仍在卡片內", fitsLarge && rootSize > 19, `root ${rootSize}px`);
+  await page.screenshot({ path: join(SHOTS, "7-settings.png") });
+  // 開啟時自動縮放：圖比窄窗格寬 → 縮小到放得下
+  const fit = await page.evaluate(() => {
+    const svg = document.querySelector(".mindmap-studio-svg").getBoundingClientRect();
+    const rs = [...document.querySelectorAll(".mindmap-studio-node rect")].map(r => r.getBoundingClientRect());
+    const g = document.querySelector(".mindmap-studio-svg > g").getAttribute("transform");
+    return { inside: rs.every(r => r.left >= svg.left - 1 && r.right <= svg.right + 1 && r.top >= svg.top - 1 && r.bottom <= svg.bottom + 1), g };
+  });
+  check("settings：開啟時自動縮放——整張圖都在視窗內", fit.inside && /scale\(0\./.test(fit.g), JSON.stringify(fit));
+  // 新分頁開啟
+  await page.evaluate(async p => {
+    window.app.plugins.plugins["mindmap-studio"].prefs.openIn = "tab";
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0];
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, NOTE4);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, NOTE4);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await sleep(800);
+  const sameGroup = await page.evaluate(() => {
+    const md = window.app.workspace.getLeavesOfType("markdown")[0], mm = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    return !!mm && md.parent === mm.parent;
+  });
+  check("settings：開啟位置＝新分頁（與筆記在同一組分頁，不是分割）", sameGroup);
+  // 還原預設，避免影響之後重跑
+  await page.evaluate(async () => { const pl = window.app.plugins.plugins["mindmap-studio"]; Object.assign(pl.prefs, { direction: "balanced", openIn: "split", theme: "business", fontSize: "medium" }); await pl.saveData(pl.prefs); });
+} catch (e) {
+  check("執行過程沒有例外", false, e.stack ?? String(e));
+} finally {
+  await browser?.close().catch(() => {});
+  try { process.kill(-app.pid, "SIGTERM"); } catch {}
+  const failed = results.filter(r => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} 通過；截圖在 ${SHOTS}`);
+  process.exit(failed ? 1 : 0);
+}

@@ -1,0 +1,47 @@
+/**
+ * 設定頁（Obsidian 設定 → 社群外掛 → Mindmap Studio）。值與預設在 core/appearance。
+ */
+import { App, PluginSettingTab, Setting } from "obsidian";
+import type { Settings } from "./core/appearance";
+
+export interface SettingsHost {
+  prefs: Settings;
+  updateSettings(patch: Partial<Settings>): Promise<void>;
+}
+
+export class MindmapSettingTab extends PluginSettingTab {
+  constructor(app: App, private readonly host: SettingsHost & import("obsidian").Plugin) {
+    super(app, host);
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    const s = this.host.prefs;
+    const set = (patch: Partial<Settings>) => void this.host.updateSettings(patch);
+    containerEl.empty();
+
+    new Setting(containerEl).setName("Layout & opening").setHeading();
+    new Setting(containerEl).setName("Layout")
+      .setDesc("Balanced splits top-level nodes across both sides; drag a node to pin its side (saved in frontmatter). Right only expands everything to the right.")
+      .addDropdown(d => d.addOptions({ balanced: "Balanced (both sides)", right: "Right only" }).setValue(s.direction)
+        .onChange(v => set({ direction: v as Settings["direction"] })));
+    new Setting(containerEl).setName("Open in")
+      .setDesc("Where the mindmap opens.")
+      .addDropdown(d => d.addOptions({ split: "Split pane", tab: "New tab", current: "Current tab" }).setValue(s.openIn)
+        .onChange(v => set({ openIn: v as Settings["openIn"] })));
+    new Setting(containerEl).setName("Fit on open")
+      .setDesc("Zoom out to show the whole map when it opens (never zooms in).")
+      .addToggle(t => t.setValue(s.fitOnOpen).onChange(v => set({ fitOnOpen: v })));
+
+    new Setting(containerEl).setName("Style").setHeading();
+    new Setting(containerEl).setName("Theme")
+      .addDropdown(d => d.addOptions({ business: "Business navy", accent: "Obsidian accent", colorful: "Colorful branches" }).setValue(s.theme)
+        .onChange(v => set({ theme: v as Settings["theme"] })));
+    new Setting(containerEl).setName("Font size")
+      .addDropdown(d => d.addOptions({ small: "Small", medium: "Medium", large: "Large" }).setValue(s.fontSize)
+        .onChange(v => set({ fontSize: v as Settings["fontSize"] })));
+    new Setting(containerEl).setName("Spacing")
+      .addDropdown(d => d.addOptions({ compact: "Compact", normal: "Normal", loose: "Loose" }).setValue(s.spacing)
+        .onChange(v => set({ spacing: v as Settings["spacing"] })));
+  }
+}
