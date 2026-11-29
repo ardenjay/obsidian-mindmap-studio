@@ -4,13 +4,15 @@
  * 這一層刻意保持薄：剖析（parse）、編輯（applyEdit）、版面（layout）、按鍵（keyToAction）、
  * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
  */
-import { ItemView, Notice, TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText } from "../core/display";
 import { findSlot } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { keyToAction, navigate, type Action } from "../core/keymap";
 import { layout, type Box } from "../core/layout";
+import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
+import { LinkSuggest } from "./LinkSuggest";
 import { parse, type MindNode } from "../core/parse";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
@@ -28,9 +30,13 @@ const DRAG_THRESHOLD = 4;
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
 
-interface ViewState { file?: string }
+interface ViewState { file?: string; subpath?: string }
 
-export class MindmapView extends ItemView {
+/** Hover-link source id (registered in main.ts) */
+export const HOVER_SOURCE = "mindmap-studio";
+
+export class MindmapView extends ItemView implements HoverParent {
+  hoverPopover: HoverPopover | null = null;
   private file: TFile | null = null;
   /** 最近一次讀到的筆記原文：拖曳預覽用它跑 applyEdit */
   private text = "";
@@ -56,6 +62,11 @@ export class MindmapView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, private readonly getSettings: () => Settings = () => DEFAULT_SETTINGS) {
     super(leaf);
+    // Navigable: following a link in the same tab is recorded in the tab's Back/Forward history
+    this.navigation = true;
+    // A navigable view makes Obsidian's F2 ("Rename file") apply to it; F2 here renames the node
+    this.scope = new Scope(this.app.scope);
+    this.scope.register([], "F2", e => { if (this.input) return true; this.onKey(e); return false; });
     this.loadSettings();
   }
 
@@ -84,12 +95,16 @@ export class MindmapView extends ItemView {
 
   async setState(state: ViewState, result: ViewStateResult): Promise<void> {
     const f = state.file ? this.app.vault.getAbstractFileByPath(state.file) : null;
+    const prev = this.file;
     this.file = f instanceof TFile ? f : null;
+    // Same view type, different note: tell Obsidian to record Back/Forward history (it skips popstate itself)
+    if (prev && this.file && prev !== this.file) result.history = true;
     this.history.clear();
     this.collapsed.clear();
     this.selected = null;
     this.centered = false;
     await this.reload();
+    if (state.subpath) this.reveal(state.subpath);
     await super.setState(state, result);
   }
 
@@ -169,8 +184,12 @@ export class MindmapView extends ItemView {
     if (n === this.placeholder) return PLACEHOLDER;
     const t = this.tiers[this.tierOf(n)];
     this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
-    return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + t.padX * 2, h: t.h };
+    const badge = findLinks(n.text).length ? this.badgeWidth(t.size) : 0;
+    return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + badge + t.padX * 2, h: t.h };
   }
+
+  /** Space for the ↗ badge: a gap plus the glyph (drawn at 0.9em, see styles.css) */
+  private badgeWidth(size: number): number { return Math.ceil(size * 1.25); }
 
   private render(): void {
     if (!this.root) return;
@@ -275,8 +294,47 @@ export class MindmapView extends ItemView {
     text.setAttribute("x", String(t.padX));
     text.setAttribute("y", String(b.h / 2));
     text.setAttribute("dominant-baseline", "central");
-    text.textContent = this.label(n);
+    const links = findLinks(n.text);
+    if (!links.length) text.textContent = this.label(n);
+    else {
+      const box = this.label(n).slice(0, this.label(n).length - (displayText(n.text) || " ").length);
+      if (box) text.appendChild(document.createTextNode(box));
+      for (const seg of labelSegments(n.text)) {
+        if (seg.link === undefined) { text.appendChild(document.createTextNode(seg.text)); continue; }
+        const span = document.createElementNS(SVG_NS, "tspan");
+        span.addClass("mindmap-studio-link");
+        if (!this.resolve(links[seg.link]!)) span.addClass("is-unresolved");
+        span.textContent = seg.text;
+        text.appendChild(span);
+      }
+    }
     g.append(rect, text);
+
+    if (links.length) {
+      const badge = document.createElementNS(SVG_NS, "text");
+      badge.addClass("mindmap-studio-link-badge");
+      badge.setAttribute("x", String(b.w - t.padX));
+      badge.setAttribute("y", String(b.h / 2));
+      badge.setAttribute("text-anchor", "end");
+      badge.setAttribute("dominant-baseline", "central");
+      badge.textContent = "↗";
+      const tip = document.createElementNS(SVG_NS, "title");
+      tip.textContent = "Open link (or Ctrl/Cmd+click the node)";
+      badge.appendChild(tip);
+      badge.addEventListener("mousedown", e => e.stopPropagation());
+      badge.addEventListener("click", e => { e.stopPropagation(); this.openLinks(links, e, e.ctrlKey || e.metaKey); });
+      badge.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); this.openLinks(links, e, true); } });
+      g.appendChild(badge);
+      // Page preview: Obsidian's Page Preview plugin decides whether the modifier is needed
+      g.addEventListener("mouseover", e => {
+        if ((e.relatedTarget as Node | null) && g.contains(e.relatedTarget as Node)) return;
+        const l = links[0]!;
+        this.app.workspace.trigger("hover-link", {
+          event: e, source: HOVER_SOURCE, hoverParent: this, targetEl: g,
+          linktext: l.linkpath + l.subpath, sourcePath: this.file?.path ?? "",
+        });
+      });
+    }
 
     if (n.children.length) {
       // 收合標記：圓點；收合時顯示隱藏的子節點數
@@ -341,6 +399,7 @@ export class MindmapView extends ItemView {
       "--mm-input-h": `${b.h * this.zoom}px`,
     });
     this.input = input;
+    const suggest = new LinkSuggest(this.app, input, () => this.file?.path ?? "");
     input.focus();
     input.select();
 
@@ -359,10 +418,14 @@ export class MindmapView extends ItemView {
     };
     input.addEventListener("keydown", e => {
       e.stopPropagation();
+      if (suggest.isOpen && ["Enter", "Escape", "ArrowUp", "ArrowDown", "Tab"].includes(e.key)) return;   // the suggester's own keys
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void finish(true); }
       if (e.key === "Escape") { e.preventDefault(); void finish(false); }
     });
-    input.addEventListener("blur", () => void finish(true));
+    // Clicking a suggestion blurs the input for a moment: only commit if focus really left
+    input.addEventListener("blur", () => window.setTimeout(() => {
+      if (document.activeElement !== input && !suggest.isOpen) { suggest.close(); void finish(true); }
+    }, 150));
   }
 
   // ── 寫回筆記 ────────────────────────────────────────────────────────────────
@@ -421,6 +484,57 @@ export class MindmapView extends ItemView {
       return r.text;
     });
     if (changed) { this.history.clear(); new Notice("The note changed in the meantime; cannot undo."); }
+  }
+
+  // ── Links (note-links) ──────────────────────────────────────────────────────
+
+  private resolve(l: Link): TFile | null {
+    if (!l.linkpath) return this.file;
+    return this.app.metadataCache.getFirstLinkpathDest(l.linkpath, this.file?.path ?? "");
+  }
+
+  /** One link opens directly; several show a menu at the pointer */
+  private openLinks(links: Link[], e: MouseEvent, newTab: boolean): void {
+    if (links.length === 1) { void this.follow(links[0]!, newTab); return; }
+    const menu = new Menu();
+    for (const l of links) menu.addItem(i => i.setTitle(l.display).setIcon("file-text").onClick(() => void this.follow(l, newTab)));
+    menu.showAtMouseEvent(e);
+  }
+
+  /** Open a link's target as a mindmap (Markdown) or with Obsidian's viewer (anything else) */
+  private async follow(l: Link, newTab: boolean): Promise<void> {
+    let dest = this.resolve(l);
+    if (!dest) dest = await this.createNote(l.linkpath);
+    if (!dest) return;
+    const leaf = newTab ? this.app.workspace.getLeaf("tab") : this.leaf;
+    if (dest.extension !== "md") { await leaf.openFile(dest); return; }
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: dest.path, subpath: l.subpath || undefined } });
+  }
+
+  /** Same as clicking an unresolved link in a note: create it in the "new note" folder */
+  private async createNote(linkpath: string): Promise<TFile | null> {
+    const name = linkpath.endsWith(".md") ? linkpath : `${linkpath}.md`;
+    const parent = this.app.fileManager.getNewFileParent(this.file?.path ?? "", name);
+    const path = normalizePath(linkpath.includes("/") || parent.isRoot() ? name : `${parent.path}/${name}`);
+    try { return await this.app.vault.create(path, ""); }
+    catch (err) { new Notice(`Could not create ${path}: ${String(err)}`); return null; }
+  }
+
+  /** Select a heading target, expand its ancestors and centre it */
+  private reveal(subpath: string): void {
+    if (!this.root) return;
+    const n = nodeForSubpath(this.root, subpath);
+    const path = n && pathOf(this.root, n);
+    if (!n || !path) return;
+    let p: MindNode = this.root;
+    for (const i of path) { this.collapsed.delete(p); p = p.children[i]!; }
+    this.render();
+    this.select(n);
+    const b = this.boxes.get(n);
+    if (!b) return;
+    const view = { w: this.contentEl.clientWidth || 800, h: this.contentEl.clientHeight || 400 };
+    this.pan = { x: view.w / 2 - (b.x + b.w / 2) * this.zoom, y: view.h / 2 - (b.y + b.h / 2) * this.zoom };
+    this.applyTransform();
   }
 
   // ── 鍵盤 ────────────────────────────────────────────────────────────────────
@@ -571,9 +685,11 @@ export class MindmapView extends ItemView {
       cleanup();
       this.render();                                    // 取消：畫回原圖
     };
-    const up = () => {
+    const up = (ev: MouseEvent) => {
       cleanup();
       if (!dragging) {
+        const links = hit ? findLinks(hit.text) : [];
+        if (links.length && (ev.ctrlKey || ev.metaKey)) { this.select(hit); this.openLinks(links, ev, ev.shiftKey); return; }
         this.select(hit);
         // 雙擊（第二下的 mousedown，detail = 2）進入改字；自己判斷，不靠 dblclick 事件
         if (hit && e.detail >= 2) this.startEdit(hit, false);

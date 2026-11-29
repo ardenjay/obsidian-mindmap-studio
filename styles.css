@@ -85,3 +85,15 @@
 .mindmap-studio.mm-theme-colorful .mm-branch-5 { --mm-branch: #0ea5e9; }
 .mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 rect { fill: var(--mm-branch); }
 .mindmap-studio.mm-theme-colorful .mindmap-studio-edge[class*="mm-branch-"] { stroke: var(--mm-branch); }
+
+/* note-links: links in nodes, unresolved links, the ↗ badge, editor suggestions */
+.mindmap-studio { --mm-link: var(--link-color, #3b6fd6); }
+.mindmap-studio .mindmap-studio-node text tspan.mindmap-studio-link { fill: var(--mm-link); text-decoration: underline; text-decoration-color: currentColor; }
+.mindmap-studio .mindmap-studio-node text tspan.mindmap-studio-link.is-unresolved { opacity: .55; text-decoration-style: dashed; }
+.mindmap-studio .mindmap-studio-node.is-root-tier text tspan.mindmap-studio-link,
+.mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 text tspan.mindmap-studio-link { fill: inherit; }
+.mindmap-studio .mindmap-studio-node text.mindmap-studio-link-badge { fill: var(--mm-link); font-size: .9em; font-weight: 600; cursor: pointer; }
+.mindmap-studio .mindmap-studio-node.is-d1 text.mindmap-studio-link-badge { font-size: calc(13px * var(--mm-scale, 1)); }
+.mindmap-studio .mindmap-studio-node.is-deep text.mindmap-studio-link-badge { font-size: calc(12px * var(--mm-scale, 1)); }
+.mindmap-studio .mindmap-studio-node text.mindmap-studio-link-badge:hover { opacity: .7; }
+.mindmap-studio-suggest-path { font-size: var(--font-ui-smaller); color: var(--text-muted); }

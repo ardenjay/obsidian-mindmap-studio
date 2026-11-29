@@ -15,6 +15,7 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 - **Drag to the other side.** Dragging a top-level node to the left or right pins it there; untouched nodes keep balancing automatically.
 - **Minimal diffs.** Only the edited lines change; list markers, indentation and blank lines elsewhere are preserved.
 - **Stays in sync.** Edits in the editor update the map immediately.
+- **Linked maps.** `[[wikilinks]]` in nodes are clickable: follow one to open that note as a mindmap, and use Back to return.
 
 ## Usage
 
@@ -32,6 +33,9 @@ Open a note and run **Mindmap Studio: Open current note as mindmap** from the co
 | Undo / redo | `Ctrl/Cmd` + `Z` / `Ctrl/Cmd` + `Shift` + `Z` |
 | Pan / zoom | Drag the background / mouse wheel |
 | Cancel a drag | `Esc` |
+| Follow a `[[link]]` | `Ctrl/Cmd` + click the node, or click its ↗ badge (same tab; `Back` returns) |
+| Follow in a new tab | `Ctrl/Cmd` + `Shift` + click, or middle-click the ↗ badge |
+| Insert a link | Type `[[` while renaming a node and pick a note |
 
 ## Settings
 

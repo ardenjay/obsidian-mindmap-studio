@@ -1,7 +1,7 @@
 import { Plugin, TFile } from "obsidian";
 import { normalizeSettings, type Settings } from "./core/appearance";
 import { MindmapSettingTab } from "./settings";
-import { MindmapView, VIEW_TYPE } from "./view/MindmapView";
+import { HOVER_SOURCE, MindmapView, VIEW_TYPE } from "./view/MindmapView";
 
 export default class MindmapStudioPlugin extends Plugin {
   prefs!: Settings;
@@ -10,6 +10,8 @@ export default class MindmapStudioPlugin extends Plugin {
     this.prefs = normalizeSettings(await this.loadData());
     this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs));
     this.addSettingTab(new MindmapSettingTab(this.app, this));
+    // Page preview for links in nodes; like the editor, it needs Ctrl/Cmd by default
+    this.registerHoverLinkSource(HOVER_SOURCE, { display: "Mindmap Studio", defaultMod: true });
 
     // 指令 id 由 Obsidian 自動加上外掛 id 前綴（mindmap-studio:open-current-note），不會跟其他心智圖外掛撞名
     this.addCommand({

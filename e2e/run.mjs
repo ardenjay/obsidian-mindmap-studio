@@ -40,6 +40,13 @@ const NOTE4 = "標題.md";
 const INITIAL4 = "---\ntags: x\n---\n說明\n# 動作\n" + [1, 2, 3, 4, 5].map(i => `${i}. 步驟 ${i}\n`).join("") +
   "# 作用\n段落\n# Video\n" + [1, 2, 3, 4, 5, 6, 7].map(i => `- 片段 ${i}\n`).join("");
 writeFileSync(join(VAULT, NOTE4), INITIAL4);
+// note-links: one map that links to other notes
+const TRIP = "旅行.md";
+const TRIP_TEXT = "- 看 [[行李清單|行李]]\n- [[行程#Day 2]]\n- [[還沒寫]]\n- [[行李清單]] 或 [[行程]]\n- [[地圖.pdf]]\n- 普通\n";
+writeFileSync(join(VAULT, TRIP), TRIP_TEXT);
+writeFileSync(join(VAULT, "行李清單.md"), "- 護照\n- 充電器\n");
+writeFileSync(join(VAULT, "行程.md"), "# Day 1\n" + [1, 2, 3, 4, 5, 6].map(i => `- 景點 ${i}\n`).join("") + "# Day 2\n- 海邊\n");
+writeFileSync(join(VAULT, "地圖.pdf"), "%PDF-1.1\n%%EOF\n");
 writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
 
 const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
@@ -558,6 +565,126 @@ try {
   check("settings：開啟位置＝新分頁（與筆記在同一組分頁，不是分割）", sameGroup);
   // 還原預設，避免影響之後重跑
   await page.evaluate(async () => { const pl = window.app.plugins.plugins["mindmap-studio"]; Object.assign(pl.prefs, { direction: "balanced", openIn: "split", theme: "business", fontSize: "medium" }); await pl.saveData(pl.prefs); });
+
+  // ── note-links: follow [[links]] between mindmaps ─────────────────────────
+  await page.evaluate(async p => {
+    for (const l of window.app.workspace.getLeavesOfType("mindmap-studio-view")) l.detach();
+    const leaf = window.app.workspace.getLeavesOfType("markdown")[0] ?? window.app.workspace.getLeaf();
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+  }, TRIP);
+  await page.waitForFunction(p => window.app.workspace.getActiveFile()?.path === p, TRIP);
+  await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
+  await page.waitForSelector(".mindmap-studio-node", { timeout: 10000 });
+  await sleep(500);
+  const mmFile = () => page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").map(l => l.view.getState().file));
+  const mmLeaves = () => page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length);
+  const back = async () => {
+    await page.evaluate(() => {
+      const leaf = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+      window.app.workspace.setActiveLeaf(leaf, { focus: true });
+      window.app.commands.executeCommandById("app:go-back");
+    });
+    await sleep(700);
+  };
+  const linkStyle = await page.evaluate(() => {
+    const g = [...document.querySelectorAll(".mindmap-studio-node")].find(x => x.querySelector("text").textContent === "看 行李");
+    const link = g?.querySelector("tspan.mindmap-studio-link");
+    const plain = g?.querySelector("text");
+    return { link: link?.textContent, linkFill: link && getComputedStyle(link).fill, plainFill: plain && getComputedStyle(plain).fill,
+             badge: g?.querySelectorAll(".mindmap-studio-link-badge").length ?? 0,
+             plainBadge: [...document.querySelectorAll(".mindmap-studio-node")].find(x => x.querySelector("text").textContent === "普通")?.querySelectorAll(".mindmap-studio-link-badge").length };
+  });
+  check("note-links：連結文字以連結色顯示", linkStyle.link === "行李" && linkStyle.linkFill !== linkStyle.plainFill, JSON.stringify(linkStyle));
+  check("note-links：有連結的節點有 ↗ 標記，沒有連結的沒有", linkStyle.badge === 1 && linkStyle.plainBadge === 0, JSON.stringify(linkStyle));
+  check("note-links：不存在的筆記以未解析樣式顯示",
+    await page.locator(".mindmap-studio-node tspan.mindmap-studio-link.is-unresolved", { hasText: "還沒寫" }).count() === 1);
+  check("note-links：文字與標記都在卡片內", await page.evaluate(() => [...document.querySelectorAll(".mindmap-studio-node")].every(g => {
+    const r = g.querySelector("rect").getBoundingClientRect();
+    return [...g.querySelectorAll(":scope > text")].every(t => { const b = t.getBoundingClientRect(); return b.left >= r.left - 0.5 && b.right <= r.right + 0.5; });
+  })));
+  await page.screenshot({ path: join(SHOTS, "8-links.png") });
+
+  await node("看 行李").click();
+  await sleep(300);
+  check("note-links：單擊只選取，不跳轉", JSON.stringify(await mmFile()) === JSON.stringify([TRIP]) && await node("看 行李").evaluate(g => g.classList.contains("is-selected")));
+  await node("看 行李").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(800);
+  check("note-links：Ctrl/Cmd+點在同一個分頁開成目標的心智圖", JSON.stringify(await mmFile()) === JSON.stringify(["行李清單.md"]) && (await node("護照").count()) === 1,
+    JSON.stringify(await mmFile()));
+  await back();
+  check("note-links：上一頁回到原本的心智圖", JSON.stringify(await mmFile()) === JSON.stringify([TRIP]), JSON.stringify(await mmFile()));
+
+  await node("行程 > Day 2").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(900);
+  const headingHit = await page.evaluate(() => {
+    const g = document.querySelector(".mindmap-studio-node.is-selected");
+    const svg = document.querySelector(".mindmap-studio-svg").getBoundingClientRect();
+    const r = g?.querySelector("rect").getBoundingClientRect();
+    return { text: g?.querySelector("text").textContent, dx: r ? Math.abs(r.left + r.width / 2 - (svg.left + svg.width / 2)) : -1,
+             dy: r ? Math.abs(r.top + r.height / 2 - (svg.top + svg.height / 2)) : -1 };
+  });
+  check("note-links：[[筆記#標題]] 開啟後選取並置中該標題節點",
+    JSON.stringify(await mmFile()) === JSON.stringify(["行程.md"]) && headingHit.text === "Day 2" && headingHit.dx < 5 && headingHit.dy < 5, JSON.stringify(headingHit));
+  await back();
+
+  await node("行李清單 或 行程").locator(".mindmap-studio-link-badge").click();
+  await sleep(400);
+  const items = await page.locator(".menu .menu-item-title").allTextContents();
+  check("note-links：多個連結時點標記出現選單", items.includes("行李清單") && items.includes("行程"), JSON.stringify(items));
+  await page.locator(".menu .menu-item", { hasText: "行程" }).click();
+  await sleep(800);
+  check("note-links：從選單選一個就開啟它", JSON.stringify(await mmFile()) === JSON.stringify(["行程.md"]), JSON.stringify(await mmFile()));
+  await back();
+
+  await node("看 行李").locator(".mindmap-studio-link-badge").click();
+  await sleep(800);
+  check("note-links：點 ↗ 標記開啟連結", JSON.stringify(await mmFile()) === JSON.stringify(["行李清單.md"]), JSON.stringify(await mmFile()));
+  await back();
+
+  await node("看 行李").click({ modifiers: ["ControlOrMeta", "Shift"] });
+  await sleep(900);
+  const files2 = await mmFile();
+  check("note-links：Ctrl/Cmd+Shift+點開在新分頁", files2.length === 2 && files2.includes(TRIP) && files2.includes("行李清單.md"), JSON.stringify(files2));
+  await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").find(l => l.view.getState().file !== "旅行.md")?.detach());
+  await sleep(300);
+
+  const hovered = await page.evaluate(() => new Promise(res => {
+    const ref = window.app.workspace.on("hover-link", e => { window.app.workspace.offref(ref); res({ source: e.source, linktext: e.linktext, sourcePath: e.sourcePath }); });
+    const g = [...document.querySelectorAll(".mindmap-studio-node")].find(x => x.querySelector("text").textContent === "看 行李");
+    g.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, ctrlKey: true }));
+    setTimeout(() => res(null), 1500);
+  }));
+  check("note-links：滑到連結節點時觸發頁面預覽（hover-link）",
+    hovered?.source === "mindmap-studio" && hovered.linktext === "行李清單" && hovered.sourcePath === TRIP, JSON.stringify(hovered));
+
+  await node("還沒寫").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(1000);
+  const created = await page.evaluate(() => !!window.app.vault.getAbstractFileByPath("還沒寫.md"));
+  check("note-links：連到不存在的筆記會建立它並開成心智圖", created && JSON.stringify(await mmFile()) === JSON.stringify(["還沒寫.md"]), JSON.stringify(await mmFile()));
+  await back();
+
+  // autocomplete
+  await node("普通").click();
+  await page.keyboard.press("F2");
+  await page.locator(".mindmap-studio-input").fill("普通 [[行李");
+  await sleep(500);
+  const sugg = await page.locator(".suggestion-container .suggestion-item").allTextContents();
+  check("note-links：編輯時打 [[ 會列出筆記", sugg.some(t => t.includes("行李清單")), JSON.stringify(sugg));
+  await page.keyboard.press("Enter");
+  await sleep(300);
+  const val = await page.locator(".mindmap-studio-input").inputValue().catch(() => "(closed)");
+  check("note-links：選擇建議會插入 [[行李清單]] 並繼續編輯", val === "普通 [[行李清單]]", val);
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  const tripNow = await page.evaluate(p => window.app.vault.adapter.read(p), TRIP);
+  check("note-links：Enter 寫回筆記", tripNow.includes("- 普通 [[行李清單]]\n"), tripNow);
+
+  // non-Markdown target: opened with Obsidian's own viewer (last, it replaces the map)
+  await node("地圖.pdf").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(1200);
+  check("note-links：非筆記的目標用 Obsidian 的檢視器開啟",
+    await page.evaluate(() => window.app.workspace.getLeavesOfType("pdf").length) === 1 && (await mmLeaves()) === 0);
 } catch (e) {
   check("執行過程沒有例外", false, e.stack ?? String(e));
 } finally {

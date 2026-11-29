@@ -90,3 +90,9 @@ export function nodeForSubpath(root: MindNode, subpath: string): MindNode | null
   for (const t of tests) { const hit = all.find(t); if (hit) return hit; }
   return null;
 }
+
+/** The unfinished `[[query` right before the caret (for the editor's autocomplete), or null */
+export function openLinkQuery(value: string, caret: number): { start: number; query: string } | null {
+  const m = /\[\[([^[\]|#]*)$/.exec(value.slice(0, caret));
+  return m ? { start: m.index, query: m[1]! } : null;
+}

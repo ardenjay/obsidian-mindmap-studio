@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { displayText } from "../src/core/display";
-import { findLinks, labelSegments, nodeForSubpath } from "../src/core/links";
+import { findLinks, labelSegments, nodeForSubpath, openLinkQuery } from "../src/core/links";
 import { parse } from "../src/core/parse";
 
 describe("note-links 1.1 findLinks", () => {
@@ -63,5 +63,21 @@ describe("note-links 3.3 nodeForSubpath", () => {
     expect(nodeForSubpath(root, "#Day 9")).toBeNull();
     expect(nodeForSubpath(root, "")).toBeNull();
     expect(nodeForSubpath(root, "#^abc")).toBeNull();
+  });
+});
+
+describe("note-links 4 openLinkQuery", () => {
+  it("finds the unfinished link before the caret", () => {
+    expect(openLinkQuery("see [[pack", 10)).toEqual({ start: 4, query: "pack" });
+    expect(openLinkQuery("[[", 2)).toEqual({ start: 0, query: "" });
+  });
+  it("only looks before the caret", () => {
+    expect(openLinkQuery("[[pa]] x", 4)).toEqual({ start: 0, query: "pa" });
+  });
+  it("closed links, aliases, headings and plain text are not open queries", () => {
+    expect(openLinkQuery("[[done]] ", 9)).toBeNull();
+    expect(openLinkQuery("[[a|b", 5)).toBeNull();
+    expect(openLinkQuery("[[a#h", 5)).toBeNull();
+    expect(openLinkQuery("text", 4)).toBeNull();
   });
 });
