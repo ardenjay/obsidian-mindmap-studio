@@ -5,7 +5,7 @@ context: |
   資料來源是筆記本身的 Markdown：# 標題與巢狀 - 清單就是節點；圖上的編輯一律寫回 Markdown，不另存格式。
   技術：TypeScript、esbuild 打包成單一 main.js、obsidian API；測試用 vitest。
   開發方式：TDD（先寫會失敗的測試再實作）；核心邏輯（Markdown ⇄ 樹、編輯操作、版面配置）寫成不依賴 obsidian 的純函式，才測得到。
-  文件與註解用繁體中文。
+  OpenSpec 文件（proposal、design、specs、tasks）一律用英文撰寫；git commit 訊息也用英文。
   部署：build 後把 main.js、manifest.json、styles.css 複製到 vault 的 .obsidian/plugins/<id>/，搭配 Hot Reload 外掛；
   使用者的 vault 是真實筆記（會同步出去）——測試一律用臨時資料，不碰它。
   使用者已裝 obsidian-enhancing-mindmap 與 obsidian-mindmap-nextgen，本外掛 id 與指令名稱不可與之衝突。
