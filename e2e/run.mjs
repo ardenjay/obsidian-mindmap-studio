@@ -116,6 +116,18 @@ try {
     window.app.workspace.getLeavesOfType("mindmap-studio-view")[0]?.getDisplayText().startsWith("Mindmap: ")));
   await page.evaluate(() => window.app.commands.executeCommandById("mindmap-studio:open-current-note"));
   await sleep(500);
+  const ver = await page.evaluate(async () => {
+    window.app.setting.open();
+    window.app.setting.openTabById("mindmap-studio");
+    await new Promise(r => setTimeout(r, 300));
+    const item = window.app.setting.activeTab?.containerEl.querySelector(".setting-item");
+    const out = { name: item?.querySelector(".setting-item-name")?.textContent, desc: item?.querySelector(".setting-item-description")?.textContent,
+      version: window.app.plugins.plugins["mindmap-studio"].manifest.version };
+    window.app.setting.close();
+    return out;
+  });
+  check("show-version: settings tab starts with the version and build commit",
+    ver.name === "Version" && new RegExp(`^${ver.version.replace(/\./g, "\\.")} \\(([0-9a-f]{7,}(-dirty)?|unknown)\\)$`).test(ver.desc ?? ""), JSON.stringify(ver));
   check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length) === 1);
   await sleep(500);
   check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);

@@ -3,6 +3,11 @@
  */
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type { Settings } from "./core/appearance";
+import { versionText } from "./core/version";
+
+/** Short git commit the bundle was built from; injected by esbuild.config.mjs */
+declare const __BUILD_COMMIT__: string | undefined;
+const BUILD_COMMIT = typeof __BUILD_COMMIT__ === "string" ? __BUILD_COMMIT__ : undefined;
 
 export interface SettingsHost {
   prefs: Settings;
@@ -19,6 +24,8 @@ export class MindmapSettingTab extends PluginSettingTab {
     const s = this.host.prefs;
     const set = (patch: Partial<Settings>) => void this.host.updateSettings(patch);
     containerEl.empty();
+
+    new Setting(containerEl).setName("Version").setDesc(versionText(this.host.manifest.version, BUILD_COMMIT));
 
     new Setting(containerEl).setName("Layout & opening").setHeading();
     new Setting(containerEl).setName("Layout")
