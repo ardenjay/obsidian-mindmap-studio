@@ -8,5 +8,5 @@
 ## 2. Release 0.3.0
 
 - [x] 2.1 Bump version to 0.3.0 in manifest.json, package.json, package-lock.json, versions.json (smoke test keeps them in sync)
-- [ ] 2.2 After merge to main: push main and tag `0.3.0`; confirm the release workflow publishes main.js, manifest.json, styles.css
-- [ ] 2.3 Deploy the build to the local vault
+- [x] 2.2 After merge to main: push main and tag `0.3.0`; confirm the release workflow publishes main.js, manifest.json, styles.css
+- [x] 2.3 Deploy the build to the local vault
