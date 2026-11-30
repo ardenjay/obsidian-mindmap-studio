@@ -4,7 +4,9 @@
 Open the current note as a mindmap view: the open command, drawing and visual style, pan, zoom and
 fold, staying in sync with the note, left and right placement, and note links in nodes that can open
 another mindmap.
+
 ## Requirements
+
 ### Requirement: 開啟心智圖
 
 外掛 SHALL 提供指令「Open current note as mindmap」（指令 id 帶 `mindmap-studio` 前綴），依設定的開啟位置（右側分割、新分頁或取代目前分頁）開啟心智圖 view，顯示目前作用中的 Markdown 筆記；該筆記已有心智圖 view 時 SHALL 切換過去而不另開。目前沒有開啟 Markdown 筆記時，指令 MUST NOT 可用。
@@ -173,3 +175,53 @@ heading, keeping undo history and fold state.
 - **WHEN** the user hovers a linked node while holding Ctrl/Cmd
 - **THEN** Obsidian's page preview of the target is shown (if the Page Preview core plugin is on)
 
+### Requirement: The mindmap tab is a file view of its note
+
+The mindmap view SHALL be a file view of the note it shows: while it is the active tab, Obsidian's
+active file SHALL be that note, and the tab's "More options" menu SHALL offer Obsidian's file actions
+for it. Renaming the note SHALL keep the map open and update its root text and tab title. Deleting the
+note SHALL close the map. Opening another note from outside the map SHALL open it in Obsidian's
+editor, not as a mindmap.
+
+#### Scenario: Active file follows the map
+
+- **WHEN** the user focuses the mindmap of `Plan.md`
+- **THEN** Obsidian's active file is `Plan.md`, and the outline and backlinks panes show `Plan.md`
+
+#### Scenario: Rename the note
+
+- **WHEN** `Plan.md` is renamed to `Roadmap.md` while its mindmap is open
+- **THEN** the map stays open, its root reads `Roadmap` and its tab reads `Mindmap: Roadmap`
+
+#### Scenario: Delete the note
+
+- **WHEN** `Plan.md` is deleted while its mindmap is open
+- **THEN** the mindmap tab closes
+
+#### Scenario: Open another note from the file explorer
+
+- **WHEN** the mindmap tab is focused and the user clicks `Other.md` in the file explorer
+- **THEN** `Other.md` opens in the Markdown editor, not as a mindmap
+
+### Requirement: Remember zoom, position and folds
+
+A mindmap tab SHALL keep its zoom, position and folded nodes in its view state. Returning to a map with
+Back or Forward, or reopening Obsidian with the map's tab open, SHALL show the map with the zoom,
+position and folds it had when the user left it. Folds whose node can no longer be found in the note
+SHALL be dropped. Opening a note as a mindmap through the open command SHALL still start centred, or
+fitted when "Fit on open" is on. The saved state MUST NOT be written to the note.
+
+#### Scenario: Back restores the map
+
+- **WHEN** the user zooms in on the map of `A.md`, folds a node, follows a link to the map of `B.md`, and presses Back
+- **THEN** the map of `A.md` shows the same zoom, position and folded node as before
+
+#### Scenario: Restart restores the map
+
+- **WHEN** Obsidian is closed with a zoomed and partly folded map open, and reopened
+- **THEN** that map opens with the same zoom, position and folds
+
+#### Scenario: Fold no longer matches
+
+- **WHEN** a folded node was deleted from the note before the user returns to the map
+- **THEN** the map shows without that fold and without error

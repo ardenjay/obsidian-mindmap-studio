@@ -4,7 +4,9 @@
 Edit nodes directly on the map: select, rename, add, delete, move, promote and demote, drag to reorder
 or pin a side, undo and redo, and link autocomplete in the node editor; every edit is written back to the
 note safely.
+
 ## Requirements
+
 ### Requirement: 選取與改字
 
 使用者 SHALL 能點選節點選取，並以方向鍵在節點間移動選取。雙擊節點或按 F2 SHALL 進入改字；Enter 確認並寫回筆記，Esc 取消且不寫入。改字只替換該節點行中標記（標題井號、清單符號、待辦框）之後的文字。根節點 MUST NOT 可改字（它代表檔名）。
@@ -188,3 +190,20 @@ Obsidian's file hotkeys MUST NOT act on the note while a node is being edited (F
 - **WHEN** the node editor is open and the user presses F2
 - **THEN** the node editor stays open and the note is not renamed
 
+### Requirement: Selecting a node selects its Markdown
+
+When a node is selected on the map, the page's text selection SHALL contain that node's Markdown
+exactly as written in the note: its own line and every line of its subtree. Selecting the root SHALL
+select the whole note. The text selection SHALL stay inside the mindmap tab, SHALL NOT be visible on
+the map, and SHALL be cleared when no node is selected. While the node editor or label editor is open,
+its own input selection SHALL take precedence.
+
+#### Scenario: Select a list item with children
+
+- **WHEN** the note has `- 應用\n  - 光流\n- 視覺\n` and the user clicks `應用`
+- **THEN** the page's text selection is `- 應用\n  - 光流`
+
+#### Scenario: Clear the selection
+
+- **WHEN** a node is selected and the user clicks empty space on the map
+- **THEN** the page has no text selection
