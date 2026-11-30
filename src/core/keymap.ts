@@ -4,7 +4,7 @@
 import type { MindNode } from "./parse";
 
 export type Action =
-  | "rename" | "addChild" | "addSibling" | "delete"
+  | "rename" | "editEdge" | "addChild" | "addSibling" | "delete"
   | "moveUp" | "moveDown" | "indent" | "outdent"
   | "toggleFold" | "undo" | "redo"
   | "selectUp" | "selectDown" | "selectParent" | "selectChild";
@@ -19,6 +19,7 @@ export function keyToAction(e: KeyLike): Action | null {
     return ({ ArrowUp: "moveUp", ArrowDown: "moveDown", ArrowRight: "indent", ArrowLeft: "outdent" } as const)[
       e.key as "ArrowUp"] ?? null;
   }
+  if (e.shiftKey && e.key === "F2") return "editEdge";
   switch (e.key) {
     case "Tab": return "addChild";
     case "Enter": return "addSibling";

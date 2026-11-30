@@ -97,3 +97,15 @@
 .mindmap-studio .mindmap-studio-node.is-deep text.mindmap-studio-link-badge { font-size: calc(12px * var(--mm-scale, 1)); }
 .mindmap-studio .mindmap-studio-node text.mindmap-studio-link-badge:hover { opacity: .7; }
 .mindmap-studio-suggest-path { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+
+/* edge-labels: text on parent→child lines, a wide invisible hit stroke, and the label editor */
+.mindmap-studio-edge-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: text; }
+.mindmap-studio-edge-label { cursor: text; }
+.mindmap-studio-edge-label rect { fill: var(--mm-bg); stroke: var(--mm-edge); stroke-width: 1; }
+.mindmap-studio-edge-label text {
+  font-family: var(--font-interface); font-size: 12px; fill: var(--text-muted);
+  text-anchor: middle; dominant-baseline: central;
+}
+.mindmap-studio-edge-label:hover rect, .mindmap-studio-edge-hit:hover { stroke: var(--mm-select); }
+.mindmap-studio-edge-hit:hover { stroke-opacity: .35; }
+.mindmap-studio-input.is-edge { font-size: 12px; text-align: center; }

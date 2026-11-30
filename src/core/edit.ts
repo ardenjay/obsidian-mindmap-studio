@@ -18,6 +18,8 @@ export type EditOp =
   | { type: "addChild"; path: Path; expect: string; text: string }
   | { type: "addSibling"; path: Path; expect: string; text: string }
   | { type: "delete"; path: Path; expect: string }
+  /** Set (or with an empty label, remove) the label on the line into this node (edge-labels) */
+  | { type: "setEdge"; path: Path; expect: string; label: string }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
   | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition;
       /** 落在第一層時要固定的那一側（pinned-sides）；不給就不動固定清單 */
@@ -102,6 +104,7 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
     case "addChild":   return addChild(note, target, op.path, clean(op.text));
     case "addSibling": return addSibling(note, op.path, clean(op.text));
     case "delete":     return remove(note, target, op.path);
+    case "setEdge":    return setEdge(note, target, op.path, op.label);
     case "moveUp":     return swap(note, op.path, -1);
     case "moveDown":   return swap(note, op.path, +1);
     case "indent":     return target.kind === "heading" ? shiftHeading(note, target, +1) : indentList(note, op.path);
@@ -122,6 +125,19 @@ function rename(note: ParsedNote, n: MindNode, path: Path, newText: string): Edi
   // 「-」後面沒空白的空項目：補一個空白再接文字
   const prefix = t && !/\s$/.test(n.prefix) ? n.prefix + " " : n.prefix;
   lines[n.line] = prefix + t + n.suffix + eolOf(raw);
+  return { ok: true, text: lines.join(""), focus: path };
+}
+
+/** Rewrite only the node line's tail: drop any edge comment, then append the new one (edge-labels decision 3) */
+function setEdge(note: ParsedNote, n: MindNode, path: Path, label: string): EditResult {
+  if (n.kind === "root") return fail("invalid");
+  const l = label.replace(/\r?\n/g, " ").replace(/%%+/g, "%").trim();
+  const lines = note.lines.slice();
+  const raw = lines[n.line]!;
+  const head = n.prefix + n.text;
+  const trailing = /\s*$/.exec(n.suffix)![0];
+  const comment = l ? `${/\s$/.test(head) ? "" : " "}%%edge: ${l}%%` : "";
+  lines[n.line] = head + comment + trailing + eolOf(raw);
   return { ok: true, text: lines.join(""), focus: path };
 }
 

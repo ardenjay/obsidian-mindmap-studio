@@ -32,6 +32,8 @@ export function layout(
   isCollapsed: (n: MindNode) => boolean = () => false,
   /** 第一層節點的手動固定側（pinned-sides）；undefined＝自動 */
   pinned: (n: MindNode) => Side | undefined = () => undefined,
+  /** Width of the label on the line into a node (edge-labels); the parent→children gap grows by the widest */
+  edgeWidth: (n: MindNode) => number = () => 0,
 ): Map<MindNode, Box> {
   const pos = new Map<MindNode, Box>();
   const sizes = new Map<MindNode, { w: number; h: number }>();
@@ -48,6 +50,7 @@ export function layout(
     heights.set(n, h);
     return h;
   };
+  const gapFor = (kids: MindNode[]) => hGap + Math.max(0, ...kids.map(edgeWidth));
   const blockOf = (kids: MindNode[]) =>
     kids.reduce((sum, c) => sum + heights.get(c)!, 0) + vGap * Math.max(kids.length - 1, 0);
 
@@ -69,7 +72,8 @@ export function layout(
       pos.set(n, { x, y: top + (sh - s.h) / 2, ...s, side });
       return;
     }
-    const childAnchor = side === "right" ? x + s.w + hGap : x - hGap;
+    const gap = gapFor(kids);
+    const childAnchor = side === "right" ? x + s.w + gap : x - gap;
     stack(kids, childAnchor, top + (sh - blockOf(kids)) / 2, side);
     const first = pos.get(kids[0]!)!, last = pos.get(kids[kids.length - 1]!)!;
     const center = (first.y + first.h / 2 + last.y + last.h / 2) / 2;
@@ -102,7 +106,7 @@ export function layout(
   }
   const right = kids.filter(c => sideOf.get(c) === "right"), left = kids.filter(c => sideOf.get(c) === "left");
   const cy = rs.h / 2;
-  stack(right, rs.w + hGap, cy - blockOf(right) / 2, "right");
-  stack(left, -hGap, cy - blockOf(left) / 2, "left");
+  stack(right, rs.w + gapFor(right), cy - blockOf(right) / 2, "right");
+  stack(left, -gapFor(left), cy - blockOf(left) / 2, "left");
   return pos;
 }

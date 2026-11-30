@@ -17,6 +17,8 @@ export interface MindNode {
   line: number;
   /** 清單項目的待辦框：未完成、完成，或不是待辦 */
   task: "todo" | "done" | null;
+  /** Label on the line from the parent (edge-labels): a trailing `%%edge: …%%` comment, peeled off `text` into `suffix`; null when absent */
+  edge: string | null;
   /** 本身範圍的起點：一般節點等於 line；根為 0 */
   bodyStart: number;
   /** 本身＋歸屬內容的結尾（不含），也就是下一個節點所在行 */
@@ -73,15 +75,23 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
+
+/** Trailing edge-label comment (edge-labels design decision 1); the label cannot contain `%%` */
+export const EDGE = /\s*%%edge:\s*((?:(?!%%).)*?)\s*%%$/;
 
 /** 依「行」與「行尾那段原始文字」切出 prefix／文字／suffix */
 function split(n: MindNode, line: string, tail: string): void {
   const lead = /^\s*/.exec(tail)![0].length;
-  const text = tail.trim();
+  let text = tail.trim();
   const start = line.length - tail.length + lead;
+  const m = EDGE.exec(text);
+  if (m) {
+    text = text.slice(0, m.index);
+    n.edge = m[1]!;
+  }
   n.text = text;
   n.prefix = line.slice(0, start);
   n.suffix = line.slice(start + text.length);

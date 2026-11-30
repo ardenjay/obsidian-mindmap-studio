@@ -49,6 +49,10 @@ writeFileSync(join(VAULT, TRIP), TRIP_TEXT);
 writeFileSync(join(VAULT, "行李清單.md"), "- 護照\n- 充電器\n");
 writeFileSync(join(VAULT, "行程.md"), "# Day 1\n" + [1, 2, 3, 4, 5, 6].map(i => `- 景點 ${i}\n`).join("") + "# Day 2\n- 海邊\n");
 writeFileSync(join(VAULT, "地圖.pdf"), "%PDF-1.1\n%%EOF\n");
+// edge-labels: one line already labelled
+const EDGES = "連線.md";
+const EDGES_TEXT = "- 原因 %%edge: 因為%%\n  - 結果\n- 例子\n";
+writeFileSync(join(VAULT, EDGES), EDGES_TEXT);
 writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
 
 const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
@@ -735,6 +739,71 @@ try {
   const sameText = await page.evaluate(p => window.app.vault.adapter.read(p), SAME);
   check("review：同一篇的標題連結只選取該標題，保留收合與復原紀錄",
     sameSel === "Day 2" && a1Hidden && sameText.includes("- b\n"), JSON.stringify({ sameSel, a1Hidden, sameText }));
+  await back();
+  await sleep(300);
+
+  // ── edge-labels ──────────────────────────────────────────────────────────────
+  await page.evaluate(async p => {
+    const leaf = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+    await leaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: p } });
+  }, EDGES);
+  await sleep(800);
+  const readE = () => page.evaluate(p => window.app.vault.adapter.read(p), EDGES);
+  const labelTexts = () => page.locator(".mindmap-studio-edge-label text").allTextContents();
+  check("edge-labels: existing label is drawn on the line, not in the node",
+    JSON.stringify(await labelTexts()) === '["因為"]' && (await node("原因").count()) === 1, JSON.stringify(await labelTexts()));
+  const geo = await page.evaluate(() => {
+    const r = el => el.getBoundingClientRect();
+    const lab = document.querySelector(".mindmap-studio-edge-label rect");
+    const nodeRect = t => [...document.querySelectorAll(".mindmap-studio-node")].find(g => g.textContent === t)?.querySelector("rect");
+    return { lab: r(lab), root: r(nodeRect("連線")), child: r(nodeRect("原因")) };
+  });
+  const between = (a, b, l) => Math.min(a.right, b.right) <= Math.min(l.left, l.right) + 0.5 && Math.max(l.left, l.right) <= Math.max(a.left, b.left) + 0.5;
+  check("edge-labels: label sits between the two nodes without overlapping", between(geo.root, geo.child, geo.lab), JSON.stringify(geo));
+  // Middle of the line into a node, in screen coordinates
+  const lineMid = t => page.evaluate(t => {
+    const hit = [...document.querySelectorAll(".mindmap-studio-edge-hit")].find(h => h._edge?.text === t);
+    const pt = hit.getPointAtLength(hit.getTotalLength() / 2).matrixTransform(hit.getScreenCTM());
+    return { x: pt.x, y: pt.y };
+  }, t);
+  let m = await lineMid("結果");
+  await page.mouse.dblclick(m.x, m.y);
+  await sleep(200);
+  check("edge-labels: double-clicking a line opens the label input", (await page.locator(".mindmap-studio-input.is-edge").count()) === 1);
+  await page.locator(".mindmap-studio-input.is-edge").fill("導致");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("edge-labels: label written to the child line only", (await readE()) === EDGES_TEXT.replace("  - 結果\n", "  - 結果 %%edge: 導致%%\n"), await readE());
+  check("edge-labels: new label drawn", (await labelTexts()).includes("導致"), JSON.stringify(await labelTexts()));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+  check("edge-labels: Ctrl+Z undoes the label", (await readE()) === EDGES_TEXT, await readE());
+  await node("例子").click();
+  await page.keyboard.press("Shift+F2");
+  await sleep(200);
+  await page.locator(".mindmap-studio-input.is-edge").fill("例如");
+  await page.keyboard.press("Escape");
+  await sleep(400);
+  check("edge-labels: Esc cancels", (await readE()) === EDGES_TEXT, await readE());
+  await node("例子").click();
+  await page.keyboard.press("Shift+F2");
+  await sleep(200);
+  await page.locator(".mindmap-studio-input.is-edge").fill("例如");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("edge-labels: Shift+F2 edits the line into the selected node", (await readE()).includes("- 例子 %%edge: 例如%%\n"), await readE());
+  await page.locator(".mindmap-studio-edge-label", { hasText: "因為" }).dblclick();
+  await sleep(200);
+  await page.locator(".mindmap-studio-input.is-edge").fill("");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("edge-labels: clearing a label removes the comment", (await readE()).startsWith("- 原因\n"), await readE());
+  await node("例子").click();
+  await page.keyboard.press("Alt+ArrowRight");
+  await sleep(600);
+  check("edge-labels: indenting keeps the label with the node", (await readE()).includes("  - 例子 %%edge: 例如%%\n"), await readE());
+  await page.screenshot({ path: join(SHOTS, "edge-labels.png") });
   await back();
   await sleep(300);
 

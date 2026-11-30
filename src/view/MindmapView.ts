@@ -29,6 +29,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const DRAG_THRESHOLD = 4;
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
+/** Edge labels (edge-labels): font size, inner padding of the background, and margin to the node boxes */
+const EDGE_FONT = 12, EDGE_PAD_X = 6, EDGE_MARGIN = 6;
 
 interface ViewState { file?: string; subpath?: string }
 
@@ -193,6 +195,16 @@ export class MindmapView extends ItemView implements HoverParent {
     return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + badge + t.padX * 2, h: t.h };
   }
 
+  /** Width the label on the line into n needs in the layout (edge-labels decision 4); 0 without a label */
+  private edgeWidth(n: MindNode): number {
+    if (!n.edge) return 0;
+    this.measureCtx.font = `${EDGE_FONT}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    return Math.ceil(this.measureCtx.measureText(n.edge).width) + EDGE_PAD_X * 2 + EDGE_MARGIN * 2;
+  }
+
+  /** Midpoint of each drawn parent→child line, keyed by the child; where labels and their editor sit */
+  private edgeMid = new Map<MindNode, { x: number; y: number }>();
+
   /** Space for the ↗ badge: a gap plus the glyph (drawn at 0.9em, see styles.css) */
   private badgeWidth(size: number): number { return Math.ceil(size * 1.25); }
 
@@ -227,7 +239,7 @@ export class MindmapView extends ItemView implements HoverParent {
     const rightOnly = this.settings.direction === "right";
     const pinned = (n: MindNode) => rightOnly ? "right" as const
       : sides.left.includes(n.text) ? "left" as const : sides.right.includes(n.text) ? "right" as const : undefined;
-    const boxes = layout(root, n => this.measure(n), this.gaps, isCollapsed, pinned);
+    const boxes = layout(root, n => this.measure(n), this.gaps, isCollapsed, pinned, n => this.edgeWidth(n));
     // 彩色分支主題用：每個節點屬於第幾個第一層分支
     const branch = new Map<MindNode, number>();
     root.children.forEach((c, i) => { const walkB = (x: MindNode) => { branch.set(x, i % 6); x.children.forEach(walkB); }; walkB(c); });
@@ -254,8 +266,10 @@ export class MindmapView extends ItemView implements HoverParent {
     this.applyTransform();
 
     const edges = document.createElementNS(SVG_NS, "g");
+    const labels = document.createElementNS(SVG_NS, "g");
     const nodes = document.createElementNS(SVG_NS, "g");
-    this.stage.append(edges, nodes);
+    this.stage.append(edges, labels, nodes);
+    this.edgeMid = new Map();
 
     for (const [n, b] of boxes) {
       const parentBox = b;
@@ -274,6 +288,15 @@ export class MindmapView extends ItemView implements HoverParent {
           if (this.branch.has(c)) path.addClass(`mm-branch-${this.branch.get(c)}`);
           if (marks.preview?.has(c)) path.addClass("is-preview");
           edges.appendChild(path);
+          // Invisible wide stroke so the thin line is easy to double-click (edge-labels decision 5)
+          const hitPath = document.createElementNS(SVG_NS, "path");
+          hitPath.setAttribute("d", path.getAttribute("d")!);
+          hitPath.addClass("mindmap-studio-edge-hit");
+          (hitPath as unknown as { _edge: MindNode })._edge = c;
+          edges.appendChild(hitPath);
+          const mid = { x: mx, y: (y1 + y2) / 2 };
+          this.edgeMid.set(c, mid);
+          if (c.edge) labels.appendChild(this.drawEdgeLabel(c, c.edge, mid));
         }
       }
       if (n === this.placeholder) {
@@ -291,6 +314,24 @@ export class MindmapView extends ItemView implements HoverParent {
       nodes.appendChild(g);
     }
     return boxes;
+  }
+
+  private drawEdgeLabel(c: MindNode, label: string, mid: { x: number; y: number }): SVGGElement {
+    const g = document.createElementNS(SVG_NS, "g");
+    g.addClass("mindmap-studio-edge-label");
+    if (this.branch.has(c)) g.addClass(`mm-branch-${this.branch.get(c)}`);
+    (g as unknown as { _edge: MindNode })._edge = c;
+    this.measureCtx.font = `${EDGE_FONT}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    const w = Math.ceil(this.measureCtx.measureText(label).width) + EDGE_PAD_X * 2, h = EDGE_FONT + 8;
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", String(mid.x - w / 2)); rect.setAttribute("y", String(mid.y - h / 2));
+    rect.setAttribute("width", String(w)); rect.setAttribute("height", String(h));
+    rect.setAttribute("rx", "4");
+    const text = document.createElementNS(SVG_NS, "text");
+    text.setAttribute("x", String(mid.x)); text.setAttribute("y", String(mid.y));
+    text.textContent = label;
+    g.append(rect, text);
+    return g;
   }
 
   private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
@@ -444,6 +485,45 @@ export class MindmapView extends ItemView implements HoverParent {
     input.addEventListener("blur", () => void finish(true));
   }
 
+  /** Input on the line into n (edge-labels): Enter/blur saves, Esc cancels, empty removes the label */
+  private startEdgeEdit(n: MindNode): void {
+    if (n.kind === "root" || !this.root) return;
+    const mid = this.edgeMid.get(n);
+    if (!mid) return;
+    this.input?.remove();
+    const current = n.edge ?? "";
+    const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input is-edge", type: "text", value: current });
+    input.placeholder = "Line label";
+    const w = 160, h = (EDGE_FONT + 12) * Math.max(this.zoom, 1);
+    input.setCssProps({
+      "--mm-input-x": `${this.pan.x + mid.x * this.zoom - w / 2}px`,
+      "--mm-input-y": `${this.pan.y + mid.y * this.zoom - h / 2}px`,
+      "--mm-input-w": `${w}px`,
+      "--mm-input-h": `${h}px`,
+    });
+    this.input = input;
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      input.remove();
+      this.input = null;
+      this.contentEl.focus();
+      const path = this.root && pathOf(this.root, n);
+      if (!path || !commit || input.value.trim() === current) return;
+      await this.apply({ type: "setEdge", path, expect: n.text, label: input.value });
+    };
+    input.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void finish(true); }
+      if (e.key === "Escape") { e.preventDefault(); void finish(false); }
+    });
+    input.addEventListener("blur", () => void finish(true));
+  }
+
   // ── 寫回筆記 ────────────────────────────────────────────────────────────────
 
   /** 套用編輯：在 vault.process 裡以當下最新內容重新定位節點（design.md 決策 5） */
@@ -581,6 +661,7 @@ export class MindmapView extends ItemView implements HoverParent {
       }
       case "toggleFold": return this.toggleFold(n);
       case "rename": return this.startEdit(n, false);
+      case "editEdge": return this.startEdgeEdit(n);
       case "addChild": return this.apply({ type: "addChild", path, expect: n.text, text: "" }, true);
       case "addSibling": return this.apply({ type: "addSibling", path, expect: n.text, text: "" }, true);
       case "delete": return this.apply({ type: "delete", path, expect: n.text });
@@ -607,10 +688,16 @@ export class MindmapView extends ItemView implements HoverParent {
     return g ? (g as unknown as { _node: MindNode })._node : null;
   }
 
+  private edgeAt(target: EventTarget | null): MindNode | null {
+    const el = (target as Element | null)?.closest?.(".mindmap-studio-edge-hit, .mindmap-studio-edge-label");
+    return el ? (el as unknown as { _edge: MindNode })._edge : null;
+  }
+
   private onMouseDown(e: MouseEvent): void {
     if (e.button !== 0 || this.input || !this.root) return;
     const start = { x: e.clientX, y: e.clientY };
     const hit = this.nodeAt(e.target);
+    const edgeHit = hit ? null : this.edgeAt(e.target);
     const panFrom = { ...this.pan };
     let dragging = false;
 
@@ -708,6 +795,8 @@ export class MindmapView extends ItemView implements HoverParent {
     const up = (ev: MouseEvent) => {
       cleanup();
       if (!dragging) {
+        // Double-click on a line or its label: edit the label (edge-labels)
+        if (edgeHit && e.detail >= 2) { this.select(edgeHit); this.startEdgeEdit(edgeHit); return; }
         const links = hit ? findLinks(hit.text) : [];
         if (links.length && (ev.ctrlKey || ev.metaKey)) { this.select(hit); this.openLinks(links, ev, ev.shiftKey); return; }
         this.select(hit);
