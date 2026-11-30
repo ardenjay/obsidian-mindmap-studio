@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit, type EditResult } from "../src/core/edit";
 import { keyToAction } from "../src/core/keymap";
-import { layout } from "../src/core/layout";
+import { edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout } from "../src/core/layout";
+import { readFileSync } from "node:fs";
 import { parse, type MindNode } from "../src/core/parse";
 
 const md = (...lines: string[]) => lines.join("\n") + "\n";
@@ -133,5 +134,63 @@ describe("edge-labels 4.1 keymap", () => {
   it("Shift+F2 edits the incoming line; F2 still renames", () => {
     expect(keyToAction(k("F2", true))).toBe("editEdge");
     expect(keyToAction(k("F2"))).toBe("rename");
+  });
+});
+
+describe("edge-label-plain-style 1.1 label geometry hugs the text", () => {
+  it("box is centred on the line midpoint with 3px side padding and 16px height", () => {
+    expect(edgeLabelBox({ x: 100, y: 50 }, 40)).toEqual({ x: 77, y: 42, w: 46, h: 16 });
+  });
+
+  it("layout room is the box plus a 6px margin on each side", () => {
+    expect(edgeLabelSpace(40)).toBe(58);
+  });
+});
+
+describe("edge-label-plain-style 2.1 draw.io look in styles.css", () => {
+  const css = readFileSync("styles.css", "utf8");
+  const rule = (sel: string) => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return css.match(new RegExp(`(?:^|\\n)${esc}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+  };
+
+  it("label background has no border", () => {
+    expect(rule(".mindmap-studio-edge-label rect")).toMatch(/stroke:\s*none/);
+  });
+
+  it("label paints no background colour (3.1)", () => {
+    expect(rule(".mindmap-studio-edge-label rect")).toMatch(/fill:\s*transparent/);
+  });
+
+  it("label text uses the normal text colour", () => {
+    expect(rule(".mindmap-studio-edge-label text")).toMatch(/fill:\s*var\(--text-normal\)/);
+  });
+
+  it("hovering a label colours its text", () => {
+    expect(rule(".mindmap-studio-edge-label:hover text")).toMatch(/fill:\s*var\(--mm-select\)/);
+  });
+});
+
+describe("edge-label-plain-style 3.1 mask holes cut the line behind labels", () => {
+  it("one hole per labelled line, none for unlabelled ones", () => {
+    const holes = edgeLabelHoles([
+      { mid: { x: 100, y: 50 }, textWidth: 40 },
+      { mid: { x: 10, y: 10 }, textWidth: 0 },
+      { mid: { x: 0, y: 0 }, textWidth: 20 },
+    ]);
+    expect(holes).toEqual([edgeLabelBox({ x: 100, y: 50 }, 40), edgeLabelBox({ x: 0, y: 0 }, 20)]);
+  });
+});
+
+describe("edge-label-plain-style 3.3 mask region covers the whole map", () => {
+  it("covers every node box, including negative coordinates, with a margin", () => {
+    const boxes = [{ x: -650, y: -20, w: 80, h: 24 }, { x: 300, y: 400, w: 120, h: 30 }];
+    const r = edgeMaskRegion(boxes);
+    for (const b of boxes) {
+      expect(r.x).toBeLessThan(b.x);
+      expect(r.y).toBeLessThan(b.y);
+      expect(r.x + r.w).toBeGreaterThan(b.x + b.w);
+      expect(r.y + r.h).toBeGreaterThan(b.y + b.h);
+    }
   });
 });

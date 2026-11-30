@@ -22,7 +22,10 @@ layout. Neither is testable: view code needs Obsidian and a canvas to measure te
    (`fill: transparent`, `stroke: none`). Alternatives: a rect filled with `--mm-bg` — rejected after trying
    it, it shows as a visible patch wherever the real background differs from `--mm-bg`; a `paint-order:
    stroke` halo on the text — rejected, it is also a painted colour. The mask id is unique per view so two
-   open maps do not share one.
+   open maps do not share one. The `<mask>` element gets an explicit region (`x`, `y`, `width`, `height`)
+   equal to the bounding box of all node boxes plus a margin: with `userSpaceOnUse` and no region, the
+   default region is -10%..120% of the viewport measured from the stage origin, so after panning every
+   line outside it vanished (found in manual testing).
 2. **Tight padding.** Horizontal padding 3px, vertical 2px (height = font 12 + 4). draw.io's mask hugs the
    text; the old 6px/8px read as a box even without a border.
 3. **Pure helpers in `src/core/layout.ts`.** `edgeLabelBox(mid, textWidth)` returns `{x, y, w, h}` centred
@@ -30,7 +33,8 @@ layout. Neither is testable: view code needs Obsidian and a canvas to measure te
    view only measures text and calls them. Constants live next to the helpers.
 4. **Hover colours the text.** With no border, the hover cue moves to `text { fill: var(--mm-select) }`; the
    hit stroke keeps its existing hover highlight.
-5. **Mask boxes from a pure helper.** `edgeLabelHoles(mids)` (label midpoint + text width → `edgeLabelBox`
+5. **Mask boxes and region from pure helpers.** `edgeMaskRegion(boxes)` returns the region covering
+   every node box plus a margin. `edgeLabelHoles(mids)` (label midpoint + text width → `edgeLabelBox`
    list) keeps the view thin; the e2e run checks the mask exists and has one hole per label.
 6. **CSS checked by a test.** A unit test reads `styles.css` and asserts the label rect rule has
    `stroke: none` and the text uses `--text-normal`, like `source-policy.test.ts` reads sources.

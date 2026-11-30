@@ -773,6 +773,12 @@ try {
   });
   const between = (a, b, l) => Math.min(a.right, b.right) <= Math.min(l.left, l.right) + 0.5 && Math.max(l.left, l.right) <= Math.max(a.left, b.left) + 0.5;
   check("edge-labels: label sits between the two nodes without overlapping", between(geo.root, geo.child, geo.lab), JSON.stringify(geo));
+  const masked = await page.evaluate(() => {
+    const id = document.querySelector(".mindmap-studio-edge")?.parentElement?.getAttribute("mask")?.match(/#([^)]+)/)?.[1];
+    const mask = id ? document.getElementById(id) : null;
+    return { holes: mask?.querySelectorAll('rect[fill="black"]').length ?? -1, labels: document.querySelectorAll(".mindmap-studio-edge-label").length };
+  });
+  check("edge-label-plain-style: lines are masked with one hole per label", masked.holes === masked.labels && masked.labels > 0, JSON.stringify(masked));
   // Middle of the line into a node, in screen coordinates
   const lineMid = t => page.evaluate(t => {
     const hit = [...document.querySelectorAll(".mindmap-studio-edge-hit")].find(h => h._edge?.text === t);

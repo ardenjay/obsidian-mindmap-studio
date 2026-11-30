@@ -11,6 +11,37 @@ export type Side = "left" | "right";
 export interface Box { x: number; y: number; w: number; h: number; side?: Side }
 export interface LayoutOptions { hGap: number; vGap: number }
 
+/** Edge labels (edge-label-plain-style): font size, padding of the canvas-coloured mask, margin to the node boxes */
+export const EDGE_FONT = 12;
+const EDGE_PAD_X = 3, EDGE_PAD_Y = 2, EDGE_MARGIN = 6;
+
+/** draw.io-style label mask: centred on the line midpoint, just large enough to clear the text */
+export function edgeLabelBox(mid: { x: number; y: number }, textWidth: number): Box {
+  const w = textWidth + EDGE_PAD_X * 2, h = EDGE_FONT + EDGE_PAD_Y * 2;
+  return { x: mid.x - w / 2, y: mid.y - h / 2, w, h };
+}
+
+/** Holes for the mask that cuts the lines behind labels: one label box per labelled line (width 0 = no label) */
+export function edgeLabelHoles(labels: { mid: { x: number; y: number }; textWidth: number }[]): Box[] {
+  return labels.filter(l => l.textWidth > 0).map(l => edgeLabelBox(l.mid, l.textWidth));
+}
+
+/**
+ * Region of the edge mask: every node box plus a margin. The mask needs an explicit region — with
+ * userSpaceOnUse and none, the default is -10%..120% of the viewport from the stage origin, which hid
+ * every line once the map was panned (edge-label-plain-style decision 1).
+ */
+export function edgeMaskRegion(boxes: Box[], margin = 100): Box {
+  const minX = Math.min(...boxes.map(b => b.x)), minY = Math.min(...boxes.map(b => b.y));
+  const maxX = Math.max(...boxes.map(b => b.x + b.w)), maxY = Math.max(...boxes.map(b => b.y + b.h));
+  return { x: minX - margin, y: minY - margin, w: maxX - minX + margin * 2, h: maxY - minY + margin * 2 };
+}
+
+/** Horizontal room a label needs between parent and child: the mask plus a margin on each side */
+export function edgeLabelSpace(textWidth: number): number {
+  return textWidth + EDGE_PAD_X * 2 + EDGE_MARGIN * 2;
+}
+
 /** 讓兩側總高度最接近的分界 k（前 k 個在右）；平手取較大的 k，k 至少為 1 */
 export function balanceSplit(heights: number[], vGap: number): number {
   const n = heights.length;

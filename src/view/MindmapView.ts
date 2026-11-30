@@ -10,7 +10,7 @@ import { findSlot } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { keyToAction, navigate, type Action } from "../core/keymap";
-import { layout, type Box } from "../core/layout";
+import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { LinkSuggest } from "./LinkSuggest";
 import { parse, type MindNode } from "../core/parse";
@@ -29,13 +29,13 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const DRAG_THRESHOLD = 4;
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
-/** Edge labels (edge-labels): font size, inner padding of the background, and margin to the node boxes */
-const EDGE_FONT = 12, EDGE_PAD_X = 6, EDGE_MARGIN = 6;
 
 interface ViewState { file?: string; subpath?: string }
 
 /** Hover-link source id (registered in main.ts) */
 export const HOVER_SOURCE = "mindmap-studio";
+
+let maskSeq = 0;
 
 export class MindmapView extends ItemView implements HoverParent {
   hoverPopover: HoverPopover | null = null;
@@ -52,6 +52,8 @@ export class MindmapView extends ItemView implements HoverParent {
 
   private svg!: SVGSVGElement;
   private stage!: SVGGElement;
+  /** Id of this view's edge mask; unique so two open maps never share one */
+  private readonly maskId = `mindmap-studio-edge-mask-${++maskSeq}`;
   private pan = { x: 40, y: 0 };
   private zoom = 1;
   private centered = false;
@@ -198,8 +200,7 @@ export class MindmapView extends ItemView implements HoverParent {
   /** Width the label on the line into n needs in the layout (edge-labels decision 4); 0 without a label */
   private edgeWidth(n: MindNode): number {
     if (!n.edge) return 0;
-    this.measureCtx.font = `${EDGE_FONT}px ${getComputedStyle(this.contentEl).fontFamily}`;
-    return Math.ceil(this.measureCtx.measureText(n.edge).width) + EDGE_PAD_X * 2 + EDGE_MARGIN * 2;
+    return edgeLabelSpace(this.edgeTextWidth(n.edge));
   }
 
   /** Midpoint of each drawn parent→child line, keyed by the child; where labels and their editor sit */
@@ -270,6 +271,7 @@ export class MindmapView extends ItemView implements HoverParent {
     const nodes = document.createElementNS(SVG_NS, "g");
     this.stage.append(edges, labels, nodes);
     this.edgeMid = new Map();
+    const labelled: { mid: { x: number; y: number }; textWidth: number }[] = [];
 
     for (const [n, b] of boxes) {
       const parentBox = b;
@@ -296,7 +298,10 @@ export class MindmapView extends ItemView implements HoverParent {
           edges.appendChild(hitPath);
           const mid = { x: mx, y: (y1 + y2) / 2 };
           this.edgeMid.set(c, mid);
-          if (c.edge) labels.appendChild(this.drawEdgeLabel(c, c.edge, mid));
+          if (c.edge) {
+            labels.appendChild(this.drawEdgeLabel(c, c.edge, mid));
+            labelled.push({ mid, textWidth: this.edgeTextWidth(c.edge) });
+          }
         }
       }
       if (n === this.placeholder) {
@@ -313,7 +318,41 @@ export class MindmapView extends ItemView implements HoverParent {
       if (marks.dropNo === n) g.addClass("is-drop-no");
       nodes.appendChild(g);
     }
+    this.maskEdges(edges, edgeLabelHoles(labelled), edgeMaskRegion([...boxes.values()]));
     return boxes;
+  }
+
+  /** Cut the lines behind labels with an SVG mask instead of painting a background (edge-label-plain-style decision 1) */
+  private maskEdges(edges: SVGGElement, holes: Box[], region: Box): void {
+    if (!holes.length) return;
+    const setBox = (el: SVGElement, b: Box) => {
+      el.setAttribute("x", String(b.x)); el.setAttribute("y", String(b.y));
+      el.setAttribute("width", String(b.w)); el.setAttribute("height", String(b.h));
+    };
+    const mask = document.createElementNS(SVG_NS, "mask");
+    mask.id = this.maskId;
+    mask.setAttribute("maskUnits", "userSpaceOnUse");
+    setBox(mask, region);
+    const keep = document.createElementNS(SVG_NS, "rect");
+    setBox(keep, region);
+    keep.setAttribute("fill", "white");
+    mask.appendChild(keep);
+    for (const h of holes) {
+      const cut = document.createElementNS(SVG_NS, "rect");
+      setBox(cut, h);
+      cut.setAttribute("fill", "black");
+      mask.appendChild(cut);
+    }
+    const defs = document.createElementNS(SVG_NS, "defs");
+    defs.appendChild(mask);
+    this.stage.prepend(defs);
+    edges.setAttribute("mask", `url(#${this.maskId})`);
+  }
+
+  /** Width of a label's text at the label font */
+  private edgeTextWidth(label: string): number {
+    this.measureCtx.font = `${EDGE_FONT}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    return Math.ceil(this.measureCtx.measureText(label).width);
   }
 
   private drawEdgeLabel(c: MindNode, label: string, mid: { x: number; y: number }): SVGGElement {
@@ -321,12 +360,11 @@ export class MindmapView extends ItemView implements HoverParent {
     g.addClass("mindmap-studio-edge-label");
     if (this.branch.has(c)) g.addClass(`mm-branch-${this.branch.get(c)}`);
     (g as unknown as { _edge: MindNode })._edge = c;
-    this.measureCtx.font = `${EDGE_FONT}px ${getComputedStyle(this.contentEl).fontFamily}`;
-    const w = Math.ceil(this.measureCtx.measureText(label).width) + EDGE_PAD_X * 2, h = EDGE_FONT + 8;
+    // Transparent hit area over the text; the line behind it is cut by the mask (maskEdges)
+    const box = edgeLabelBox(mid, this.edgeTextWidth(label));
     const rect = document.createElementNS(SVG_NS, "rect");
-    rect.setAttribute("x", String(mid.x - w / 2)); rect.setAttribute("y", String(mid.y - h / 2));
-    rect.setAttribute("width", String(w)); rect.setAttribute("height", String(h));
-    rect.setAttribute("rx", "4");
+    rect.setAttribute("x", String(box.x)); rect.setAttribute("y", String(box.y));
+    rect.setAttribute("width", String(box.w)); rect.setAttribute("height", String(box.h));
     const text = document.createElementNS(SVG_NS, "text");
     text.setAttribute("x", String(mid.x)); text.setAttribute("y", String(mid.y));
     text.textContent = label;
