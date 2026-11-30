@@ -295,6 +295,34 @@ try {
   await sleep(600);
   check("callouts: Remove callout restores the line", (await read()) === beforeCallout && (await bubble.count()) === 0, await read());
 
+  // node-notes: Add note creates the file and the 📝 link, the note opens beside the map, Delete note trashes the file
+  const beforeNote = await read();
+  await node("設計").click({ button: "right" });
+  await menuItem("Add note").click();
+  await sleep(800);
+  check("node-notes: Add note links a new note and shows the icon",
+    /- 設計 \[\[設計\|📝\]\]\n/.test(await read()) && (await page.locator(".mindmap-studio-note-icon").count()) === 1, await read());
+  const pane = await page.evaluate(() => {
+    const ws = window.app.workspace;
+    const l = ws.getLeavesOfType("markdown").find(x => x.view.file?.path === "設計.md");
+    return { open: !!l, active: ws.activeLeaf === l };
+  });
+  check("node-notes: the note opens in a focused pane beside the map", pane.open && pane.active, JSON.stringify(pane));
+  await page.keyboard.type("more text");
+  await sleep(2500);
+  const noteText = await page.evaluate(async () => {
+    const f = window.app.vault.getAbstractFileByPath("設計.md");
+    return f ? await window.app.vault.read(f) : null;
+  });
+  check("node-notes: typing goes straight into the note", (noteText ?? "").includes("more text"), String(noteText));
+  await page.evaluate(() => window.app.workspace.setActiveLeaf(window.app.workspace.getLeavesOfType("mindmap-studio-view")[0], { focus: true }));
+  await sleep(200);
+  await node("設計").click({ button: "right" });
+  await menuItem("Delete note").click();
+  await sleep(600);
+  const gone = await page.evaluate(() => !window.app.vault.getAbstractFileByPath("設計.md"));
+  check("node-notes: Delete note removes the link and the file", (await read()) === beforeNote && gone, await read());
+
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();
   await page.keyboard.press("F2");

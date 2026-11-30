@@ -14,6 +14,7 @@ import { keyToAction, navigate, type Action } from "../core/keymap";
 import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { LinkSuggest } from "./LinkSuggest";
+import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
 import { parse, splitLines, type MindNode } from "../core/parse";
 import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
 import { flashLines } from "./flash-effects";
@@ -60,6 +61,8 @@ export class MindmapView extends FileView implements HoverParent {
   private boxes = new Map<MindNode, Box>();
   /** The layer callouts are drawn in; a dragged callout is redrawn there (callouts decision 6) */
   private calloutLayer: SVGGElement | null = null;
+  /** The pane beside the map that node notes open in, while it is still open (node-notes decision 6) */
+  private noteLeaf: WorkspaceLeaf | null = null;
   private collapsed = new Set<MindNode>();
   private selected: MindNode | null = null;
   private history = new History();
@@ -262,7 +265,7 @@ export class MindmapView extends FileView implements HoverParent {
     if (n === this.placeholder) return PLACEHOLDER;
     const t = this.tiers[this.tierOf(n)];
     this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
-    const badge = findLinks(n.text).length ? this.badgeWidth(t.size) : 0;
+    const badge = (findLinks(n.text).length ? this.badgeWidth(t.size) : 0) + (n.note ? this.badgeWidth(t.size) : 0);
     return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + badge + t.padX * 2, h: t.h };
   }
 
@@ -562,6 +565,35 @@ export class MindmapView extends FileView implements HoverParent {
       });
     }
 
+    if (n.note && n.kind !== "root") {
+      // The note icon, left of the ↗ badge when there is one (node-notes decision 5)
+      const icon = document.createElementNS(SVG_NS, "g");
+      icon.addClass("mindmap-studio-note-icon");
+      if (!this.noteFile(n)) icon.addClass("is-unresolved");
+      const right = b.w - t.padX - (links.length ? this.badgeWidth(t.size) : 0);
+      // A highlight behind the glyph, shown on hover; the emoji itself cannot change colour
+      const glyph = t.size, pad = 3;
+      const hover = document.createElementNS(SVG_NS, "rect");
+      hover.addClass("mm-note-hover");
+      hover.setAttribute("x", String(right - glyph - pad));
+      hover.setAttribute("y", String(b.h / 2 - glyph / 2 - pad));
+      hover.setAttribute("width", String(glyph + pad * 2));
+      hover.setAttribute("height", String(glyph + pad * 2));
+      hover.setAttribute("rx", "4");
+      const mark = document.createElementNS(SVG_NS, "text");
+      mark.setAttribute("x", String(right));
+      mark.setAttribute("y", String(b.h / 2));
+      mark.setAttribute("text-anchor", "end");
+      mark.setAttribute("dominant-baseline", "central");
+      mark.textContent = NOTE_MARK;
+      const tip = document.createElementNS(SVG_NS, "title");
+      tip.textContent = "Open note";
+      icon.append(hover, mark, tip);
+      icon.addEventListener("mousedown", e => e.stopPropagation());
+      icon.addEventListener("click", e => { e.stopPropagation(); this.select(n); void this.openNote(n); });
+      g.appendChild(icon);
+    }
+
     const shown = this.shownChildren(n).length;           // hidden children do not count (hide-nodes)
     if (shown) {
       // 收合標記：圓點；收合時顯示隱藏的子節點數
@@ -677,6 +709,13 @@ export class MindmapView extends FileView implements HoverParent {
       this.select(n);
       const path = pathOf(this.root, n);
       if (n.kind !== "root" && path) {
+        // Node notes (node-notes decision 7)
+        if (n.note) {
+          menu.addItem(i => i.setTitle("Open note").setIcon("file-text").onClick(() => void this.openNote(n)));
+          menu.addItem(i => i.setTitle("Delete note").setIcon("trash-2").onClick(() => void this.deleteNote(n)));
+        } else {
+          menu.addItem(i => i.setTitle("Add note").setIcon("file-plus").onClick(() => void this.addNote(n)));
+        }
         // Callouts (callouts decision 6)
         menu.addItem(i => i.setTitle(n.callout ? "Edit callout" : "Add callout").setIcon("message-square")
           .onClick(() => this.startCalloutEdit(n)));
@@ -891,6 +930,79 @@ export class MindmapView extends FileView implements HoverParent {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
     window.addEventListener("keydown", esc, true);
+  }
+
+  /** The file n's note link points to, or null when it does not resolve */
+  private noteFile(n: MindNode): TFile | null {
+    if (!n.note) return null;
+    return this.app.metadataCache.getFirstLinkpathDest(noteLinkpath(n.note), this.file?.path ?? "");
+  }
+
+  /** Open n's note beside the map; an unresolved link creates the note at its path first (node-notes decision 5) */
+  private async openNote(n: MindNode): Promise<void> {
+    if (!n.note || !this.file) return;
+    let file = this.noteFile(n);
+    if (!file) {
+      const target = noteLinkpath(n.note);
+      const name = target.endsWith(".md") ? target : `${target}.md`;
+      const parent = this.app.fileManager.getNewFileParent(this.file.path);
+      const path = normalizePath(target.includes("/") || parent.path === "/" ? name : `${parent.path}/${name}`);
+      try { file = await this.app.vault.create(path, ""); }
+      catch (err) { new Notice(`Cannot create ${path}: ${(err as Error).message}`); return; }
+      this.render();
+    }
+    await this.showNote(file);
+  }
+
+  /**
+   * Open a note in the pane split off to the right of the map, reused while it is open, and focus it so the user
+   * types at once (node-notes decision 6)
+   */
+  private async showNote(file: TFile): Promise<void> {
+    const ws = this.app.workspace;
+    let pane = this.noteLeaf;
+    if (!pane || !ws.getLeavesOfType("markdown").includes(pane)) pane = this.noteLeaf = ws.createLeafBySplit(this.leaf, "vertical");
+    await pane.openFile(file);
+    ws.setActiveLeaf(pane, { focus: true });
+  }
+
+  /**
+   * Create an empty note for n in the default folder for new notes, named after the node, link it from n's line and
+   * open it beside the map ready to type (node-notes decisions 2, 3 and 7)
+   */
+  private async addNote(n: MindNode): Promise<void> {
+    if (!this.file || !this.root || n.kind === "root") return;
+    const source = this.file.path;
+    const parent = this.app.fileManager.getNewFileParent(source);
+    const path = uniqueNotePath(parent.path, noteFileName(n.text), p => !!this.app.vault.getAbstractFileByPath(p));
+    let file: TFile;
+    try { file = await this.app.vault.create(path, ""); }
+    catch (err) { new Notice(`Cannot create ${path}: ${(err as Error).message}`); return; }
+    let link = this.app.fileManager.generateMarkdownLink(file, source, undefined, NOTE_MARK);
+    // A link form the map would not read back as a note (unusual settings): fall back to a wikilink
+    if (!NOTE_LINK.test(` ${link}`)) link = `[[${this.app.metadataCache.fileToLinktext(file, source, true)}|${NOTE_MARK}]]`;
+    const at = pathOf(this.root, n);
+    if (!at) return;
+    await this.apply({ type: "setNote", path: at, expect: n.text, note: link });
+    await this.showNote(file);
+  }
+
+  /**
+   * Remove n's note link in one undoable edit, then move the note to the trash as Obsidian's "Deleted files" setting
+   * says (node-notes decision 7). An unresolved link is only removed.
+   */
+  private async deleteNote(n: MindNode): Promise<void> {
+    if (!this.root || !n.note) return;
+    const at = pathOf(this.root, n);
+    if (!at) return;
+    const file = this.noteFile(n);
+    await this.apply({ type: "setNote", path: at, expect: n.text, note: null });
+    if (!file) return;
+    const fm = this.app.fileManager as { trashFile?: (f: TFile) => Promise<void> };
+    try {
+      if (typeof fm.trashFile === "function") await fm.trashFile(file);
+      else await this.app.vault.trash(file, true);            // before Obsidian 1.6.6
+    } catch (err) { new Notice(`Cannot delete ${file.path}: ${(err as Error).message}`); }
   }
 
   // ── 寫回筆記 ────────────────────────────────────────────────────────────────

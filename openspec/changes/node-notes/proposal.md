@@ -12,16 +12,16 @@ write more, without that text crowding the mindmap note.
   text is 📝, for example `## 視覺量測怎麼變成殘差 [[視覺量測怎麼變成殘差|📝]]`. Obsidian keeps the link up to date on
   rename, it shows in backlinks, and in reading view it is a clickable 📝.
 - The map does not show that link as node text; it draws a 📝 icon on the node instead.
-- Clicking the icon opens a drawer on the right of the map showing the note rendered. **Edit** switches to a text box
-  that saves as you type; **Open in tab** opens the note normally; ✕ or Esc closes the drawer.
+- Clicking the icon opens the note in an Obsidian pane split off to the right of the map, ready to type in, with
+  Obsidian's own editor. Later notes open in the same pane.
 - Right-clicking a node offers **Add note** (creates the note in Obsidian's default folder for new notes, named after
-  the node, links it, and opens the drawer in edit mode), or **Open note** and **Unlink note** (removes the link only;
-  the file stays).
+  the node, links it, and opens it in that pane), or **Open note** and **Delete note** (removes the link and moves
+  the file to the trash, following Obsidian's "Deleted files" setting).
 
 ## Capabilities
 
 ### New Capabilities
-- `node-notes`: a separate note per node, its link on the node line, the icon, and the drawer.
+- `node-notes`: a separate note per node, its link on the node line, the icon, and the pane beside the map.
 
 ### Modified Capabilities
 <!-- none -->
@@ -31,6 +31,5 @@ write more, without that text crowding the mindmap note.
 - `src/core/parse.ts`: `note` on `MindNode`; peel the 📝 link with the trailing comments.
 - `src/core/edit.ts`: `setNote` edit; the other tail edits keep the link.
 - `src/core/notes.ts` (new): note link target, file name for a node, unique path.
-- `src/view/NoteDrawer.ts` (new): the drawer.
-- `src/view/MindmapView.ts`: icon, menu items, opening and creating notes.
+- `src/view/MindmapView.ts`: icon, menu items, opening notes in a split pane, creating and deleting notes.
 - `styles.css`, `README.md`.

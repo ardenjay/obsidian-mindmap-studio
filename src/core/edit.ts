@@ -24,6 +24,8 @@ export type EditOp =
   | { type: "setHidden"; path: Path; expect: string; hidden: boolean }
   /** Set, move or (null / blank text) remove the speech-bubble note on this node (callouts) */
   | { type: "setCallout"; path: Path; expect: string; callout: Callout | null }
+  /** Link (the raw `📝` link) or, with null, unlink the node's separate note (node-notes) */
+  | { type: "setNote"; path: Path; expect: string; note: string | null }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string;
       /** Hidden nodes are not on the map: move past them, relative to the nearest shown sibling (fix-hidden-node-keys) */
       skipHidden?: boolean }
@@ -117,6 +119,8 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
     case "setEdge":    return setEdge(note, target, op.path, op.label);
     case "setHidden":  return setHidden(note, target, op.path, op.hidden);
     case "setCallout": return setCallout(note, target, op.path, op.callout);
+    case "setNote":
+      return target.kind === "root" ? fail("invalid") : rewriteTail(note, target, { ...tailOf(target), note: op.note }, op.path);
     case "moveUp":     return swap(note, op.path, -1);
     case "moveDown":   return swap(note, op.path, +1);
     case "indent":     return target.kind === "heading" ? shiftHeading(note, target, +1) : indentList(note, op.path);
@@ -180,16 +184,17 @@ function setCallout(note: ParsedNote, n: MindNode, path: Path, callout: Callout 
 }
 
 /** The comments at the end of a node's line */
-interface Tail { edge: string | null; callout: Callout | null; hidden: boolean }
-const tailOf = (n: MindNode): Tail => ({ edge: n.edge, callout: n.callout, hidden: n.hidden });
+interface Tail { note: string | null; edge: string | null; callout: Callout | null; hidden: boolean }
+const tailOf = (n: MindNode): Tail => ({ note: n.note, edge: n.edge, callout: n.callout, hidden: n.hidden });
 
-/** Node line = prefix, text, then the edge, callout and hide comments, then the original trailing spaces */
+/** Node line = prefix, text, then the note link and the edge, callout and hide comments, then the original trailing spaces */
 function rewriteTail(note: ParsedNote, n: MindNode, tail: Tail, focus: Path): EditResult {
   const lines = note.lines.slice();
   const raw = lines[n.line]!;
   const head = n.prefix + n.text;
   const trailing = /\s*$/.exec(n.suffix)![0];
   const parts = [
+    ...(tail.note ? [tail.note] : []),
     ...(tail.edge ? [`%%edge: ${tail.edge}%%`] : []),
     ...(tail.callout ? [calloutMark(tail.callout)] : []),
     ...(tail.hidden ? [HIDE_MARK] : []),

@@ -4,6 +4,7 @@
  * 節點只有兩種來源：ATX 標題與清單項目。其餘內容不成節點，掛在它前面最近的節點上
  * （見 design.md 決策 1）。剖析時保留每一行原本的換行字元，編輯才能做到「沒改的行逐字不變」。
  */
+import { NOTE_LINK } from "./notes";
 
 export type NodeKind = "root" | "heading" | "list";
 
@@ -23,6 +24,8 @@ export interface MindNode {
   hidden: boolean;
   /** Speech-bubble note beside the node (callouts): a trailing `%%callout[ dx=… dy=…]: …%%` comment; null when absent */
   callout: Callout | null;
+  /** The node's separate note (node-notes): the trailing `[[…|📝]]` / `[📝](…)` link as written; null when absent */
+  note: string | null;
   /** 本身範圍的起點：一般節點等於 line；根為 0 */
   bodyStart: number;
   /** 本身＋歸屬內容的結尾（不含），也就是下一個節點所在行 */
@@ -82,7 +85,7 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, edge: null, hidden: false, callout: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, hidden: false, callout: null, note: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
 
@@ -107,8 +110,10 @@ function split(n: MindNode, line: string, tail: string): void {
   const lead = /^\s*/.exec(tail)![0].length;
   let text = tail.trim();
   const start = line.length - tail.length + lead;
-  // Edge, callout and hide comments may come in any order at the end of the line
+  // Edge, callout and hide comments and the note link may come in any order at the end of the line
   for (;;) {
+    const k = n.note === null ? NOTE_LINK.exec(text) : null;
+    if (k) { text = text.slice(0, k.index); n.note = k[1]!; continue; }
     const m = EDGE.exec(text);
     if (m) { text = text.slice(0, m.index); n.edge = m[1]!; continue; }
     const h = HIDE.exec(text);

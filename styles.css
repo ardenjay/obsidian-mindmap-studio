@@ -31,24 +31,24 @@
 
 /* 節點：無框線圓角卡片，依層級區分底色與字重 */
 .mindmap-studio-node { cursor: pointer; }
-.mindmap-studio-node rect { stroke: none; transition: stroke .1s; }
+.mindmap-studio-node > rect { stroke: none; transition: stroke .1s; }
 .mindmap-studio-node text { font-family: var(--font-interface); }
-.mindmap-studio-node.is-root-tier rect { fill: var(--mm-root-bg); }
+.mindmap-studio-node.is-root-tier > rect { fill: var(--mm-root-bg); }
 .mindmap-studio-node.is-root-tier text { fill: var(--mm-root-text); font-size: calc(18px * var(--mm-scale, 1)); font-weight: 600; }
-.mindmap-studio-node.is-d1 rect { fill: var(--mm-d1-bg); }
+.mindmap-studio-node.is-d1 > rect { fill: var(--mm-d1-bg); }
 .mindmap-studio-node.is-d1 text { fill: var(--mm-d1-text); font-size: calc(14.5px * var(--mm-scale, 1)); font-weight: 600; }
-.mindmap-studio-node.is-deep rect { fill: var(--mm-deep-bg); }
+.mindmap-studio-node.is-deep > rect { fill: var(--mm-deep-bg); }
 .mindmap-studio-node.is-deep text { fill: var(--mm-deep-text); font-size: calc(13.5px * var(--mm-scale, 1)); font-weight: 400; }
 .mindmap-studio-node.is-done text { fill: var(--mm-muted); text-decoration: line-through; }
-.mindmap-studio-node:hover rect { filter: brightness(0.97); }
+.mindmap-studio-node:hover > rect { filter: brightness(0.97); }
 
 /* 狀態只動外框，不改底色 */
-.mindmap-studio-node.is-selected rect { stroke: var(--mm-select); stroke-width: 2; }
+.mindmap-studio-node.is-selected > rect { stroke: var(--mm-select); stroke-width: 2; }
 .mindmap-studio-node.is-dragging { opacity: .55; pointer-events: none; }
-.mindmap-studio-node.is-drop-no rect { stroke: var(--mm-danger); stroke-width: 2; stroke-dasharray: 4 3; }
+.mindmap-studio-node.is-drop-no > rect { stroke: var(--mm-danger); stroke-width: 2; stroke-dasharray: 4 3; }
 
 /* 拖曳預覽（照 GitMind）：目標位置只畫被拖的節點本身，淡色＋橙色框；原位置留橙色小標記 */
-.mindmap-studio-node.is-preview rect { fill-opacity: .6; stroke: var(--mm-preview); stroke-width: 2; }
+.mindmap-studio-node.is-preview > rect { fill-opacity: .6; stroke: var(--mm-preview); stroke-width: 2; }
 .mindmap-studio-node.is-preview text { opacity: .6; }
 .mindmap-studio-node.is-preview .mindmap-studio-fold, .mindmap-studio-node.is-dragging .mindmap-studio-fold { display: none; }
 /* hide-nodes: hidden nodes, drawn only while "Show hidden nodes" is on */
@@ -86,7 +86,7 @@
 .mindmap-studio.mm-theme-colorful .mm-branch-3 { --mm-branch: #9b6cf0; }
 .mindmap-studio.mm-theme-colorful .mm-branch-4 { --mm-branch: #e5484d; }
 .mindmap-studio.mm-theme-colorful .mm-branch-5 { --mm-branch: #0ea5e9; }
-.mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 rect { fill: var(--mm-branch); }
+.mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 > rect { fill: var(--mm-branch); }
 .mindmap-studio.mm-theme-colorful .mindmap-studio-edge[class*="mm-branch-"] { stroke: var(--mm-branch); }
 
 /* note-links: links in nodes, unresolved links, the ↗ badge, editor suggestions */
@@ -161,3 +161,14 @@
 .mindmap-studio-callout.is-moving { opacity: .85; }
 .mindmap-studio-callout.is-hidden { opacity: .4; }
 .mindmap-studio-input.is-callout { font-size: 11px; text-align: center; }
+
+/* node-notes: the 📝 icon on a node; the note itself opens in a pane beside the map */
+.mindmap-studio-note-icon { cursor: pointer; }
+.mindmap-studio-note-icon text {
+  font-size: .9em; transform-box: fill-box; transform-origin: center; transition: transform .12s ease;
+}
+.mindmap-studio-note-icon .mm-note-hover { fill: transparent; stroke: none; transition: fill .12s ease; }
+.mindmap-studio-note-icon:hover .mm-note-hover { fill: var(--mm-select); fill-opacity: .18; }
+.mindmap-studio-note-icon:hover text { transform: scale(1.18); }
+.mindmap-studio-note-icon:active text { transform: scale(1.05); }
+.mindmap-studio-note-icon.is-unresolved { opacity: .4; }
