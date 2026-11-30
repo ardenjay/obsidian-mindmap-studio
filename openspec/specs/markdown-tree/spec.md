@@ -1,7 +1,9 @@
 # markdown-tree Specification
 
 ## Purpose
-TBD - created by archiving change add-mindmap-view. Update Purpose after archive.
+Parse a note's Markdown (headings and list items) into the mindmap's node tree, keep unedited content
+byte-for-byte when writing back, follow the note's existing style for new content, and read and write the
+frontmatter list of nodes pinned to the left or right.
 ## Requirements
 ### Requirement: 標題與清單項目成為節點
 

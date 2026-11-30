@@ -1,7 +1,8 @@
 # edge-labels Specification
 
 ## Purpose
-TBD - created by archiving change add-edge-labels. Update Purpose after archive.
+Short text labels on the lines between a parent node and its children: how they are stored in the
+child's Markdown line, drawn on the map, edited, and how they look.
 
 ## Requirements
 

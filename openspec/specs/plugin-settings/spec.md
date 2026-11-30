@@ -1,7 +1,8 @@
 # plugin-settings Specification
 
 ## Purpose
-TBD - created by archiving change settings. Update Purpose after archive.
+Plugin-level settings and release info: name and description, the settings tab's options and defaults,
+applying settings live, fit on open, files needed for release, and showing the running version.
 
 ## Requirements
 

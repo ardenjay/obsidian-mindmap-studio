@@ -1,7 +1,9 @@
 # mindmap-editing Specification
 
 ## Purpose
-TBD - created by archiving change add-mindmap-view. Update Purpose after archive.
+Edit nodes directly on the map: select, rename, add, delete, move, promote and demote, drag to reorder
+or pin a side, undo and redo, and link autocomplete in the node editor; every edit is written back to the
+note safely.
 ## Requirements
 ### Requirement: 選取與改字
 

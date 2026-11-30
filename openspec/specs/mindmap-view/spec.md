@@ -1,7 +1,9 @@
 # mindmap-view Specification
 
 ## Purpose
-TBD - created by archiving change add-mindmap-view. Update Purpose after archive.
+Open the current note as a mindmap view: the open command, drawing and visual style, pan, zoom and
+fold, staying in sync with the note, left and right placement, and note links in nodes that can open
+another mindmap.
 ## Requirements
 ### Requirement: 開啟心智圖
 
