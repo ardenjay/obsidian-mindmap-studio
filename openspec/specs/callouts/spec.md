@@ -2,7 +2,8 @@
 
 ## Purpose
 
-TBD - created by archiving change callouts. Update Purpose after archive.
+Speech-bubble notes on nodes: how they are stored in the node's Markdown line, drawn on the map with a tail to
+the node, edited, and moved by dragging.
 
 ## Requirements
 
