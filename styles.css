@@ -142,3 +142,22 @@
   0%, 70% { --mm-flash: rgba(var(--color-yellow-rgb), 0.85); }
   100% { --mm-flash: transparent; background-color: transparent; }
 }
+
+/* callouts: a speech bubble beside a node, drawn as a stroked pass under a filled pass so box and tail share one outline */
+.mindmap-studio {
+  --mm-callout-bg: #fffaf0;   --mm-callout-border: #e0c97a;   --mm-callout-text: #7a6a45;
+}
+.theme-dark .mindmap-studio {
+  --mm-callout-bg: #2f2b20;   --mm-callout-border: #8a7536;   --mm-callout-text: #c9bb94;
+}
+.mindmap-studio-callout { cursor: move; }
+.mindmap-studio-callout .mm-callout-line { fill: var(--mm-callout-bg); stroke: var(--mm-callout-border); stroke-width: 1.2; stroke-linejoin: round; }
+.mindmap-studio-callout .mm-callout-fill { fill: var(--mm-callout-bg); stroke: none; }
+.mindmap-studio-callout text {
+  font-family: var(--font-interface); font-size: calc(11px * var(--mm-scale, 1)); font-weight: 400; fill: var(--mm-callout-text);
+  text-anchor: middle; dominant-baseline: central;
+}
+.mindmap-studio-callout:hover .mm-callout-line { stroke: var(--mm-select); }
+.mindmap-studio-callout.is-moving { opacity: .85; }
+.mindmap-studio-callout.is-hidden { opacity: .4; }
+.mindmap-studio-input.is-callout { font-size: 11px; text-align: center; }

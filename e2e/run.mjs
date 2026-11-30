@@ -269,6 +269,32 @@ try {
   await menuItem("Show hidden nodes").click();
   await sleep(300);
 
+  // callouts: add from the menu, drag it, the comment gets the offset; Ctrl+Z puts it back
+  const beforeCallout = await read();
+  await node("設計").click({ button: "right" });
+  await menuItem("Add callout").click();
+  await sleep(200);
+  await page.keyboard.type("note");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  const bubble = page.locator(".mindmap-studio-callout").first();
+  check("callouts: Add callout writes the comment and draws a bubble",
+    (await read()) === beforeCallout.replace("- 設計\n", "- 設計 %%callout: note%%\n") && (await bubble.count()) === 1, await read());
+  const bubbleBox = await bubble.boundingBox();
+  await page.mouse.move(bubbleBox.x + bubbleBox.width / 2, bubbleBox.y + bubbleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bubbleBox.x + bubbleBox.width / 2 + 40, bubbleBox.y + bubbleBox.height / 2 - 30, { steps: 5 });
+  await page.mouse.up();
+  await sleep(600);
+  check("callouts: dragging writes dx/dy", /- 設計 %%callout dx=-?\d+ dy=-?\d+: note%%\n/.test(await read()), await read());
+  await page.keyboard.press("Control+z");
+  await sleep(600);
+  check("callouts: undo puts the bubble back", (await read()) === beforeCallout.replace("- 設計\n", "- 設計 %%callout: note%%\n"), await read());
+  await node("設計").click({ button: "right" });
+  await menuItem("Remove callout").click();
+  await sleep(600);
+  check("callouts: Remove callout restores the line", (await read()) === beforeCallout && (await bubble.count()) === 0, await read());
+
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();
   await page.keyboard.press("F2");

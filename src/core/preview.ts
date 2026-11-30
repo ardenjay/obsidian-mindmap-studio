@@ -37,7 +37,7 @@ export function withPlaceholder(pvRoot: MindNode, oldRoot: MindNode, srcPath: nu
   const movedAt = newNode.children.indexOf(moved);
   const at = Math.min(movedAt >= 0 && movedAt <= idx ? idx + 1 : idx, newNode.children.length);
   const placeholder: MindNode = {
-    kind: "list", text: "", level: 0, line: -1, task: null, edge: null, hidden: false, bodyStart: 0, bodyEnd: 0, end: 0,
+    kind: "list", text: "", level: 0, line: -1, task: null, edge: null, hidden: false, callout: null, bodyStart: 0, bodyEnd: 0, end: 0,
     prefix: "", suffix: "", indent: "", bullet: "", children: [],
   };
   newNode.children.splice(at, 0, placeholder);

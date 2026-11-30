@@ -21,6 +21,8 @@ export interface MindNode {
   edge: string | null;
   /** Left out of the mindmap with its subtree (hide-nodes): a trailing `%%mindmap: hide%%` comment, peeled off `text` */
   hidden: boolean;
+  /** Speech-bubble note beside the node (callouts): a trailing `%%callout[ dx=… dy=…]: …%%` comment; null when absent */
+  callout: Callout | null;
   /** 本身範圍的起點：一般節點等於 line；根為 0 */
   bodyStart: number;
   /** 本身＋歸屬內容的結尾（不含），也就是下一個節點所在行 */
@@ -36,6 +38,9 @@ export interface MindNode {
   bullet: string;
   children: MindNode[];
 }
+
+/** A callout's text and, once moved, the offset of its centre from the node's centre (callouts decision 2) */
+export interface Callout { text: string; dx?: number; dy?: number }
 
 export interface ParsedNote {
   root: MindNode;
@@ -77,7 +82,7 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, edge: null, hidden: false, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, hidden: false, callout: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
 
@@ -88,17 +93,33 @@ export const EDGE = /\s*%%edge:\s*((?:(?!%%).)*?)\s*%%$/;
 export const HIDE = /\s*%%\s*mindmap:\s*hide\s*%%$/;
 export const HIDE_MARK = "%%mindmap: hide%%";
 
+/** Trailing callout comment (callouts decision 1): optional offset, then the text, which cannot contain `%%` */
+export const CALLOUT = /\s*%%callout(?:\s+dx=(-?\d+(?:\.\d+)?)\s+dy=(-?\d+(?:\.\d+)?))?\s*:\s*((?:(?!%%).)*?)\s*%%$/;
+
+/** The comment for a callout; the offset is rounded to whole map units */
+export function calloutMark(c: Callout): string {
+  const at = c.dx !== undefined && c.dy !== undefined ? ` dx=${Math.round(c.dx)} dy=${Math.round(c.dy)}` : "";
+  return `%%callout${at}: ${c.text}%%`;
+}
+
 /** 依「行」與「行尾那段原始文字」切出 prefix／文字／suffix */
 function split(n: MindNode, line: string, tail: string): void {
   const lead = /^\s*/.exec(tail)![0].length;
   let text = tail.trim();
   const start = line.length - tail.length + lead;
-  // Edge and hide comments may come in either order at the end of the line
+  // Edge, callout and hide comments may come in any order at the end of the line
   for (;;) {
-    const m = EDGE.exec(text), h = m ? null : HIDE.exec(text);
-    if (m) { text = text.slice(0, m.index); n.edge = m[1]!; }
-    else if (h) { text = text.slice(0, h.index); n.hidden = true; }
-    else break;
+    const m = EDGE.exec(text);
+    if (m) { text = text.slice(0, m.index); n.edge = m[1]!; continue; }
+    const h = HIDE.exec(text);
+    if (h) { text = text.slice(0, h.index); n.hidden = true; continue; }
+    const c = CALLOUT.exec(text);
+    if (c) {
+      text = text.slice(0, c.index);
+      n.callout = c[1] !== undefined ? { text: c[3]!, dx: Number(c[1]), dy: Number(c[2]) } : { text: c[3]! };
+      continue;
+    }
+    break;
   }
   n.text = text;
   n.prefix = line.slice(0, start);

@@ -9,6 +9,7 @@ import { displayText, taskPrefix } from "../core/display";
 import { dropSide, findSlot, slotKey } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
+import { CALLOUT_FONT, calloutShape, calloutSize, defaultCalloutOffset, type Offset } from "../core/callout";
 import { keyToAction, navigate, type Action } from "../core/keymap";
 import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
@@ -57,6 +58,8 @@ export class MindmapView extends FileView implements HoverParent {
   private sides: Sides = { left: [], right: [] };
   private root: MindNode | null = null;
   private boxes = new Map<MindNode, Box>();
+  /** The layer callouts are drawn in; a dragged callout is redrawn there (callouts decision 6) */
+  private calloutLayer: SVGGElement | null = null;
   private collapsed = new Set<MindNode>();
   private selected: MindNode | null = null;
   private history = new History();
@@ -340,7 +343,11 @@ export class MindmapView extends FileView implements HoverParent {
     const edges = document.createElementNS(SVG_NS, "g");
     const labels = document.createElementNS(SVG_NS, "g");
     const nodes = document.createElementNS(SVG_NS, "g");
-    this.stage.append(edges, labels, nodes);
+    // Callouts over the nodes, outside the node groups, so pressing a bubble never starts a node drag (callouts decision 4)
+    const callouts = document.createElementNS(SVG_NS, "g");
+    callouts.addClass("mindmap-studio-callouts");
+    this.calloutLayer = callouts;
+    this.stage.append(edges, labels, nodes, callouts);
     this.edgeMid = new Map();
     const labelled: { mid: { x: number; y: number }; textWidth: number }[] = [];
 
@@ -390,6 +397,7 @@ export class MindmapView extends FileView implements HoverParent {
       if (marks.dropNo === n) g.addClass("is-drop-no");
       if (this.faded.has(n)) g.addClass("is-hidden");
       nodes.appendChild(g);
+      if (n.callout && n.kind !== "root") callouts.appendChild(this.drawCallout(n, b));
     }
     this.maskEdges(edges, edgeLabelHoles(labelled), edgeMaskRegion([...boxes.values()]));
     return boxes;
@@ -442,6 +450,55 @@ export class MindmapView extends FileView implements HoverParent {
     text.setAttribute("x", String(mid.x)); text.setAttribute("y", String(mid.y));
     text.textContent = label;
     g.append(rect, text);
+    return g;
+  }
+
+  /** Size of n's callout box at the callout font */
+  private calloutSizeOf(text: string): { w: number; h: number } {
+    const s = fontScale(this.settings.fontSize);
+    this.measureCtx.font = `${CALLOUT_FONT * s}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    return calloutSize(Math.ceil(this.measureCtx.measureText(text).width), s);
+  }
+
+  /** Where n's callout sits now: its stored offset, or above the node when it has not been moved */
+  private calloutOffset(n: MindNode, nodeBox: Box, text = n.callout?.text ?? ""): Offset {
+    const c = n.callout;
+    return c && c.dx !== undefined && c.dy !== undefined ? { dx: c.dx, dy: c.dy }
+      : defaultCalloutOffset(nodeBox, this.calloutSizeOf(text));
+  }
+
+  /**
+   * A speech bubble pointing at n (callouts decision 4): box and tail stroked, then filled without a stroke on
+   * top, which leaves one merged outline.
+   */
+  private drawCallout(n: MindNode, nodeBox: Box, off = this.calloutOffset(n, nodeBox)): SVGGElement {
+    const label = n.callout?.text ?? "";
+    const { box, tail } = calloutShape(nodeBox, this.calloutSizeOf(label), off);
+    const g = document.createElementNS(SVG_NS, "g");
+    g.addClass("mindmap-studio-callout");
+    if (this.faded.has(n)) g.addClass("is-hidden");
+    (g as unknown as { _callout: MindNode })._callout = n;
+    const shapes = (cls: string) => {
+      const rect = document.createElementNS(SVG_NS, "rect");
+      rect.setAttribute("x", String(box.x)); rect.setAttribute("y", String(box.y));
+      rect.setAttribute("width", String(box.w)); rect.setAttribute("height", String(box.h));
+      rect.setAttribute("rx", "6");
+      rect.addClass(cls);
+      const out: SVGElement[] = [rect];
+      if (tail) {
+        const path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("d", `M${tail[0].x},${tail[0].y} L${tail[1].x},${tail[1].y} L${tail[2].x},${tail[2].y} Z`);
+        path.addClass(cls);
+        out.push(path);
+      }
+      return out;
+    };
+    const text = document.createElementNS(SVG_NS, "text");
+    text.setAttribute("x", String(box.x + box.w / 2));
+    text.setAttribute("y", String(box.y + box.h / 2));
+    text.setAttribute("dominant-baseline", "central");
+    text.textContent = label;
+    g.append(...shapes("mm-callout-line"), ...shapes("mm-callout-fill"), text);
     return g;
   }
 
@@ -614,12 +671,20 @@ export class MindmapView extends FileView implements HoverParent {
   private onContextMenu(e: MouseEvent): void {
     if (this.input || !this.root) return;
     e.preventDefault();
-    const n = this.nodeAt(e.target);
+    const n = this.nodeAt(e.target) ?? this.calloutAt(e.target);
     const menu = new Menu();
     if (n) {
       this.select(n);
       const path = pathOf(this.root, n);
       if (n.kind !== "root" && path) {
+        // Callouts (callouts decision 6)
+        menu.addItem(i => i.setTitle(n.callout ? "Edit callout" : "Add callout").setIcon("message-square")
+          .onClick(() => this.startCalloutEdit(n)));
+        if (n.callout) {
+          menu.addItem(i => i.setTitle("Remove callout").setIcon("message-square-x")
+            .onClick(() => void this.apply({ type: "setCallout", path, expect: n.text, callout: null })));
+        }
+        menu.addSeparator();
         menu.addItem(i => i.setTitle(n.hidden ? "Show in mindmap" : "Hide from mindmap").setIcon(n.hidden ? "eye" : "eye-off")
           .onClick(() => void this.apply({ type: "setHidden", path, expect: n.text, hidden: !n.hidden })));
         menu.addSeparator();
@@ -724,6 +789,108 @@ export class MindmapView extends FileView implements HoverParent {
       if (e.key === "Escape") { e.preventDefault(); void finish(false); }
     });
     input.addEventListener("blur", () => void finish(true));
+  }
+
+  /**
+   * Input over n's callout, or over where a new one will appear (callouts decision 6): Enter/blur saves, Esc cancels,
+   * empty removes it. The offset is kept.
+   */
+  private startCalloutEdit(n: MindNode): void {
+    if (n.kind === "root" || !this.root) return;
+    const nb = this.boxes.get(n);
+    if (!nb) return;
+    this.input?.remove();
+    const current = n.callout?.text ?? "";
+    const shape = calloutShape(nb, this.calloutSizeOf(current), this.calloutOffset(n, nb, current));
+    const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input is-callout", type: "text", value: current });
+    input.placeholder = "Callout";
+    const w = Math.max(shape.box.w * this.zoom, 200), h = (CALLOUT_FONT + 12) * Math.max(this.zoom, 1);
+    const cx = this.pan.x + (shape.box.x + shape.box.w / 2) * this.zoom;
+    const cy = this.pan.y + (shape.box.y + shape.box.h / 2) * this.zoom;
+    input.setCssProps({
+      "--mm-input-x": `${cx - w / 2}px`,
+      "--mm-input-y": `${cy - h / 2}px`,
+      "--mm-input-w": `${w}px`,
+      "--mm-input-h": `${h}px`,
+    });
+    this.input = input;
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      input.remove();
+      this.input = null;
+      this.contentEl.focus();
+      this.syncSelectionText(true);   // the editor's selection went with it; the node's takes over again
+      const path = this.root && pathOf(this.root, n);
+      const value = input.value.trim();
+      if (!path || !commit || value === current) return;
+      await this.apply({ type: "setCallout", path, expect: n.text, callout: { ...(n.callout ?? {}), text: value } });
+    };
+    input.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void finish(true); }
+      if (e.key === "Escape") { e.preventDefault(); void finish(false); }
+    });
+    input.addEventListener("blur", () => void finish(true));
+  }
+
+  /**
+   * Press on a callout (callouts decision 6): a click selects its node, a double-click edits it, and a drag moves
+   * it, redrawn live, then written as one setCallout on release; Esc cancels the drag.
+   */
+  private onCalloutDown(e: MouseEvent, n: MindNode): void {
+    const nb = this.boxes.get(n);
+    if (!nb || !this.root) return;
+    e.stopPropagation();
+    const start = { x: e.clientX, y: e.clientY };
+    const from = this.calloutOffset(n, nb);
+    let dragging = false, off = from;
+    let el = (e.target as Element).closest(".mindmap-studio-callout") as SVGGElement | null;
+
+    const move = (ev: MouseEvent) => {
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      dragging = true;
+      this.dragging = true;
+      off = { dx: from.dx + dx / this.zoom, dy: from.dy + dy / this.zoom };
+      const next = this.drawCallout(n, nb, off);
+      next.addClass("is-moving");
+      if (el) el.replaceWith(next); else this.calloutLayer?.appendChild(next);
+      el = next;
+    };
+    const cleanup = () => {
+      this.dragging = false;
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      window.removeEventListener("keydown", esc, true);
+    };
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || !dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanup();
+      this.render();
+    };
+    const up = () => {
+      cleanup();
+      if (!dragging) {
+        this.select(n);
+        if (e.detail >= 2) this.startCalloutEdit(n);
+        else void this.followInEditors(n);
+        return;
+      }
+      const path = this.root && pathOf(this.root, n);
+      if (!path || !n.callout) { this.render(); return; }
+      void this.apply({ type: "setCallout", path, expect: n.text,
+                        callout: { text: n.callout.text, dx: Math.round(off.dx), dy: Math.round(off.dy) } });
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    window.addEventListener("keydown", esc, true);
   }
 
   // ── 寫回筆記 ────────────────────────────────────────────────────────────────
@@ -899,8 +1066,15 @@ export class MindmapView extends FileView implements HoverParent {
     return el ? (el as unknown as { _edge: MindNode })._edge : null;
   }
 
+  private calloutAt(target: EventTarget | null): MindNode | null {
+    const g = (target as Element | null)?.closest?.(".mindmap-studio-callout");
+    return g ? (g as unknown as { _callout: MindNode })._callout : null;
+  }
+
   private onMouseDown(e: MouseEvent): void {
     if (e.button !== 0 || this.input || !this.root) return;
+    const callout = this.calloutAt(e.target);
+    if (callout) { this.onCalloutDown(e, callout); return; }
     const start = { x: e.clientX, y: e.clientY };
     const hit = this.nodeAt(e.target);
     const edgeHit = hit ? null : this.edgeAt(e.target);

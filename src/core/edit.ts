@@ -4,7 +4,7 @@
  * 只對原文打補丁，不重新序列化整棵樹（design.md 決策 2）：沒被操作影響的行逐字不變。
  * 每個操作都帶「節點路徑＋預期文字」，在當下的原文裡找不回同一個節點就拒絕（決策 5）。
  */
-import { content, HIDE_MARK, parse, type MindNode, type ParsedNote } from "./parse";
+import { calloutMark, content, HIDE_MARK, parse, type Callout, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
 import { readSides, setSides, type Sides } from "./sides";
 import type { Side } from "./layout";
@@ -22,6 +22,8 @@ export type EditOp =
   | { type: "setEdge"; path: Path; expect: string; label: string }
   /** Hide the node from the mindmap, or show it again (hide-nodes) */
   | { type: "setHidden"; path: Path; expect: string; hidden: boolean }
+  /** Set, move or (null / blank text) remove the speech-bubble note on this node (callouts) */
+  | { type: "setCallout"; path: Path; expect: string; callout: Callout | null }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string;
       /** Hidden nodes are not on the map: move past them, relative to the nearest shown sibling (fix-hidden-node-keys) */
       skipHidden?: boolean }
@@ -114,6 +116,7 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
     case "delete":     return remove(note, target, op.path);
     case "setEdge":    return setEdge(note, target, op.path, op.label);
     case "setHidden":  return setHidden(note, target, op.path, op.hidden);
+    case "setCallout": return setCallout(note, target, op.path, op.callout);
     case "moveUp":     return swap(note, op.path, -1);
     case "moveDown":   return swap(note, op.path, +1);
     case "indent":     return target.kind === "heading" ? shiftHeading(note, target, +1) : indentList(note, op.path);
@@ -159,22 +162,38 @@ function rename(note: ParsedNote, n: MindNode, path: Path, newText: string): Edi
 function setEdge(note: ParsedNote, n: MindNode, path: Path, label: string): EditResult {
   if (n.kind === "root") return fail("invalid");
   const l = label.replace(/\r?\n/g, " ").replace(/%%+/g, "%").trim();
-  return rewriteTail(note, n, l || null, n.hidden, path);
+  return rewriteTail(note, n, { ...tailOf(n), edge: l || null }, path);
 }
 
 /** Add or remove the hide comment; hiding focuses the parent, since the node leaves the map (hide-nodes decision 2) */
 function setHidden(note: ParsedNote, n: MindNode, path: Path, hidden: boolean): EditResult {
   if (n.kind === "root") return fail("invalid");
-  return rewriteTail(note, n, n.edge, hidden, hidden ? path.slice(0, -1) : path);
+  return rewriteTail(note, n, { ...tailOf(n), hidden }, hidden ? path.slice(0, -1) : path);
 }
 
-/** Node line = prefix, text, then the edge comment and the hide comment, then the original trailing spaces */
-function rewriteTail(note: ParsedNote, n: MindNode, edge: string | null, hidden: boolean, focus: Path): EditResult {
+/** Set, move or (null / blank text) remove the node's callout (callouts decision 5) */
+function setCallout(note: ParsedNote, n: MindNode, path: Path, callout: Callout | null): EditResult {
+  if (n.kind === "root") return fail("invalid");
+  const text = (callout?.text ?? "").replace(/\r?\n/g, " ").replace(/%%+/g, "%").trim();
+  const next = text && callout ? { ...callout, text } : null;
+  return rewriteTail(note, n, { ...tailOf(n), callout: next }, path);
+}
+
+/** The comments at the end of a node's line */
+interface Tail { edge: string | null; callout: Callout | null; hidden: boolean }
+const tailOf = (n: MindNode): Tail => ({ edge: n.edge, callout: n.callout, hidden: n.hidden });
+
+/** Node line = prefix, text, then the edge, callout and hide comments, then the original trailing spaces */
+function rewriteTail(note: ParsedNote, n: MindNode, tail: Tail, focus: Path): EditResult {
   const lines = note.lines.slice();
   const raw = lines[n.line]!;
   const head = n.prefix + n.text;
   const trailing = /\s*$/.exec(n.suffix)![0];
-  const parts = [...(edge ? [`%%edge: ${edge}%%`] : []), ...(hidden ? [HIDE_MARK] : [])];
+  const parts = [
+    ...(tail.edge ? [`%%edge: ${tail.edge}%%`] : []),
+    ...(tail.callout ? [calloutMark(tail.callout)] : []),
+    ...(tail.hidden ? [HIDE_MARK] : []),
+  ];
   const comment = parts.length ? `${/\s$/.test(head) ? "" : " "}${parts.join(" ")}` : "";
   lines[n.line] = head + comment + trailing + eolOf(raw);
   return { ok: true, text: lines.join(""), focus };

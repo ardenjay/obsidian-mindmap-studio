@@ -18,6 +18,7 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 - **Linked maps.** `[[wikilinks]]` in nodes are clickable: follow one to open that note as a mindmap, and use Back to return.
 - **Labels on lines.** Write a short label on the line between two nodes, drawn like connector text in draw.io: no box, the line breaks around the text.
 - **Jump to the section.** Clicking a node (or moving to it with the arrow keys) scrolls the note's open editor to that line and outlines the section in yellow for a moment. A note behind another tab is brought to the front. The map keeps focus, so you can keep navigating.
+- **Callouts.** Add a speech-bubble note that points at a node, for a formula or a side remark that should not be a child node. Drag it wherever you like; it stays there.
 - **Hide nodes.** Leave bookkeeping sections (progress, review dates…) out of the map without removing them from the note. Hidden nodes can be shown faded and brought back at any time.
 - **Use the selection.** The selected node's Markdown, with its children, becomes the page's text selection: `Ctrl/Cmd` + `C` copies it, and plugins that read the current selection (such as AI chat sidebars) receive it.
 - **Remembers your view.** Zoom, position and folded branches are kept when you go Back and Forward and when Obsidian restarts.
@@ -43,6 +44,7 @@ Open a note and run **Mindmap Studio: Open current note as mindmap** from the co
 | Insert a link | Type `[[` while renaming a node and pick a note |
 | Preview a linked note | Hover a linked node with `Ctrl/Cmd` held (Page Preview core plugin) |
 | Label a line | Double-click the line or its label, or `Shift` + `F2` for the line into the selected node; save an empty label to remove it |
+| Add a callout | Right-click a node → **Add callout**; drag the bubble to move it, double-click it to edit; **Remove callout** or an empty text removes it |
 | Hide a node (with subtree) | Right-click it → **Hide from mindmap** |
 | Show hidden nodes | Right-click → **Show hidden nodes** (faded, this tab only); right-click one → **Show in mindmap** to bring it back |
 
@@ -73,14 +75,15 @@ Remove these properties to return to automatic balancing. In the "Right only" la
 
 ## Comments in your note
 
-Line labels and hidden nodes are stored as Obsidian comments at the end of the node's line, so they stay with the node when you rename or move it, and they do not show in reading view:
+Line labels, callouts and hidden nodes are stored as Obsidian comments at the end of the node's line, so they stay with the node when you rename or move it, and they do not show in reading view:
 
 ```markdown
 # Progress %%mindmap: hide%%
 - Vision %%edge: used for%%
+## How a measurement becomes a residual %%callout dx=120 dy=-40: residual = predicted − actual%%
 ```
 
-You can also type these comments yourself in the editor; delete one to remove the label or show the node again.
+You can also type these comments yourself in the editor; delete one to remove the label or callout, or show the node again. `dx`/`dy` is where you dragged the callout, relative to the node; without it the callout sits above the node.
 
 ## Notes
 

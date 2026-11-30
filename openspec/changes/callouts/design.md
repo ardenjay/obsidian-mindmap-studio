@@ -33,8 +33,9 @@ inline input for edge labels (`startEdgeEdit`).
    10px wide across that line at the callout centre. When the boxes overlap there is no tail.
 4. **Drawing.** Callouts are drawn in their own layer above the nodes (so dragging a bubble never starts a node
    drag): an outline pass (box and tail stroked) under a fill pass (box and tail filled, no stroke), which merges the
-   two outlines into one bubble. Text is one line at 12px; the box is its width plus 8px padding each side, 24px
-   tall. A callout is drawn only when its node is drawn; on a faded hidden node it is faded too.
+   two outlines into one bubble. Text is one line at 11px, regular weight, in a muted colour, below the deepest
+   node text (13.5px) so it reads as a side note; it, the 7px padding and the 22px height scale with the font size
+   setting like the nodes. A callout is drawn only when its node is drawn; on a faded hidden node it is faded too.
 5. **Edit.** `setCallout { path, expect, callout: { text, dx?, dy? } | null }` rewrites the node's line through
    `rewriteTail`; `null` or blank text removes the comment. `setEdge` and `setHidden` pass the existing callout
    through. Focus stays on the node.
