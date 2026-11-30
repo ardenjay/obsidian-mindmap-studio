@@ -25,8 +25,6 @@ export class MindmapSettingTab extends PluginSettingTab {
     const set = (patch: Partial<Settings>) => void this.host.updateSettings(patch);
     containerEl.empty();
 
-    new Setting(containerEl).setName("Version").setDesc(versionText(this.host.manifest.version, BUILD_COMMIT));
-
     new Setting(containerEl).setName("Layout & opening").setHeading();
     new Setting(containerEl).setName("Layout")
       .setDesc("Balanced splits top-level nodes across both sides; drag a node to pin its side (saved in frontmatter). Right only expands everything to the right.")
@@ -50,5 +48,8 @@ export class MindmapSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Spacing")
       .addDropdown(d => d.addOptions({ compact: "Compact", normal: "Normal", loose: "Loose" }).setValue(s.spacing)
         .onChange(v => set({ spacing: v as Settings["spacing"] })));
+
+    // Reference info goes last (settings-version-last)
+    new Setting(containerEl).setName("Version").setDesc(versionText(this.host.manifest.version, BUILD_COMMIT));
   }
 }

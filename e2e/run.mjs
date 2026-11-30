@@ -120,13 +120,13 @@ try {
     window.app.setting.open();
     window.app.setting.openTabById("mindmap-studio");
     await new Promise(r => setTimeout(r, 300));
-    const item = window.app.setting.activeTab?.containerEl.querySelector(".setting-item");
+    const item = [...(window.app.setting.activeTab?.containerEl.querySelectorAll(".setting-item") ?? [])].at(-1);
     const out = { name: item?.querySelector(".setting-item-name")?.textContent, desc: item?.querySelector(".setting-item-description")?.textContent,
       version: window.app.plugins.plugins["mindmap-studio"].manifest.version };
     window.app.setting.close();
     return out;
   });
-  check("show-version: settings tab starts with the version and build commit",
+  check("show-version: settings tab ends with the version and build commit",
     ver.name === "Version" && new RegExp(`^${ver.version.replace(/\./g, "\\.")} \\(([0-9a-f]{7,}(-dirty)?|unknown)\\)$`).test(ver.desc ?? ""), JSON.stringify(ver));
   check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length) === 1);
   await sleep(500);
