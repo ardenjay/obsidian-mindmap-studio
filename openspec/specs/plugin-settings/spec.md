@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change settings. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 名稱與說明
 
 外掛 SHALL 以「Mindmap Studio」為顯示名稱，說明 SHALL 為使用者選定的一句簡短英文（不超過 60 字元）：「Editable mindmaps from your notes' headings and lists.」外掛 id SHALL 為 `mindmap-studio`。
@@ -60,17 +62,16 @@ repo 根目錄 SHALL 有英文 README.md、MIT LICENSE（著作權人 Jay Tu）�
 
 ### Requirement: Show the running version
 
-The settings tab SHALL show, first, a `Version` line with the loaded plugin's manifest version and the
+The settings tab SHALL show, last, a `Version` line with the loaded plugin's manifest version and the
 short git commit the bundle was built from, as `<version> (<commit>)`. A build from a working tree with
 uncommitted changes SHALL append `-dirty` to the commit; a build without git SHALL show `unknown`.
 
 #### Scenario: Release build
 
 - **WHEN** the user opens the settings tab of a plugin installed from Release 0.3.0
-- **THEN** the first line reads `Version` with `0.3.0 (<commit of tag 0.3.0>)`
+- **THEN** the last line reads `Version` with `0.3.0 (<commit of tag 0.3.0>)`
 
 #### Scenario: No git at build time
 
 - **WHEN** the bundle was built where `git` is unavailable
 - **THEN** the line reads `<version> (unknown)`
-
