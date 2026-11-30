@@ -69,3 +69,30 @@ describe("mindmap-file-view 2.1 loading, history and rename", () => {
     expect(inner.root.text).toBe("Roadmap");
   });
 });
+
+describe("remember-map-view 2.1 the view saves and restores zoom, pan and folds", () => {
+  type Inner = { zoom: number; pan: { x: number; y: number }; centered: boolean };
+
+  it("getState carries file, zoom, pan and folds", async () => {
+    const v = await view();
+    await v.setState({ file: "Plan.md" }, {} as never);
+    const inner = v as unknown as Inner;
+    inner.zoom = 1.5; inner.pan = { x: 10, y: -20 };
+    expect(v.getState()).toEqual({ file: "Plan.md", zoom: 1.5, pan: { x: 10, y: -20 }, folds: [] });
+  });
+
+  it("setState with saved zoom and pan restores them and does not re-centre", async () => {
+    const v = await view();
+    await v.setState({ file: "Plan.md", zoom: 2, pan: { x: 5, y: 6 }, folds: [] }, {} as never);
+    const inner = v as unknown as Inner;
+    expect(inner.zoom).toBe(2);
+    expect(inner.pan).toEqual({ x: 5, y: 6 });
+    expect(inner.centered).toBe(true);
+  });
+
+  it("setState with only the file keeps today's centring", async () => {
+    const v = await view();
+    await v.setState({ file: "Plan.md" }, {} as never);
+    expect((v as unknown as Inner).centered).toBe(false);
+  });
+});

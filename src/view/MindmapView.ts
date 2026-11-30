@@ -15,6 +15,7 @@ import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/lin
 import { LinkSuggest } from "./LinkSuggest";
 import { parse, splitLines, type MindNode } from "../core/parse";
 import { subtreeMarkdown } from "../core/selection";
+import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
@@ -31,7 +32,8 @@ const DRAG_THRESHOLD = 4;
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
 
-interface ViewState { file?: string; subpath?: string }
+/** View state: the note, an optional heading to reveal, and saved zoom, pan and folds (remember-map-view) */
+interface ViewState { file?: string; subpath?: string; zoom?: number; pan?: { x: number; y: number }; folds?: string[] }
 
 /** Hover-link source id (registered in main.ts) */
 export const HOVER_SOURCE = "mindmap-studio";
@@ -110,7 +112,30 @@ export class MindmapView extends FileView implements HoverParent {
     await super.setState(state, result);
     // Same view type, different note: tell Obsidian to record Back/Forward history (it skips popstate itself)
     if (prev && this.file && prev !== this.file) result.history = true;
+    this.restoreMapState(state);
     if (state.subpath) this.reveal(state.subpath);
+  }
+
+  /** Zoom, pan and folds ride along with the file in history entries and workspace.json (remember-map-view) */
+  getState(): Record<string, unknown> {
+    return { ...super.getState(), ...mapState(this.zoom, this.pan, this.keysOf(this.collapsed)) };
+  }
+
+  /** After the note loaded: put back saved folds and, if both are valid, zoom and pan (no re-centring) */
+  private restoreMapState(state: unknown): void {
+    const saved = readMapState(state);
+    if (saved.folds.length && this.root) this.collapsed = carryOver(new Set(saved.folds), this.root);
+    if (saved.zoom !== undefined && saved.pan) {
+      this.zoom = saved.zoom;
+      this.pan = saved.pan;
+      this.centered = true;
+    }
+    if (saved.folds.length || saved.pan) this.render();
+  }
+
+  /** Pan, zoom or folds changed: let Obsidian save the workspace (debounced) so a restart sees them */
+  private saveLayout(): void {
+    this.app.workspace.requestSaveLayout();
   }
 
   /** A new note: start from a clean map (no undo history, folds or selection carried over) */
@@ -525,6 +550,7 @@ export class MindmapView extends FileView implements HoverParent {
     if (!n.children.length) return;
     if (this.collapsed.has(n)) this.collapsed.delete(n); else this.collapsed.add(n);
     this.render();
+    this.saveLayout();
   }
 
   /** 在節點上疊一個輸入框；Enter 寫回、Esc 取消；isNew 的空節點取消時刪掉 */
@@ -762,12 +788,13 @@ export class MindmapView extends FileView implements HoverParent {
     e.preventDefault();
     const rect = this.svg.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    const next = Math.min(3, Math.max(0.2, this.zoom * Math.exp(-e.deltaY * 0.0015)));
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.zoom * Math.exp(-e.deltaY * 0.0015)));
     // 以游標為中心：游標下的那一點縮放前後位置不變
     this.pan.x = mx - ((mx - this.pan.x) * next) / this.zoom;
     this.pan.y = my - ((my - this.pan.y) * next) / this.zoom;
     this.zoom = next;
     this.applyTransform();
+    this.saveLayout();
   }
 
   private nodeAt(target: EventTarget | null): MindNode | null {
@@ -891,7 +918,8 @@ export class MindmapView extends FileView implements HoverParent {
         if (hit && e.detail >= 2) this.startEdit(hit, false);
         return;
       }
-      if (!hit || hit.kind === "root") return;
+      if (!hit) { this.saveLayout(); return; }           // panned the background
+      if (hit.kind === "root") return;
       if (current.op) void this.apply(current.op);
       else this.render();                               // 不可放置或拖到空白：畫回原圖
     };

@@ -687,6 +687,28 @@ try {
   await back();
   check("note-links：上一頁回到原本的心智圖", JSON.stringify(await mmFile()) === JSON.stringify([TRIP]), JSON.stringify(await mmFile()));
 
+  // remember-map-view: zoom, pan and folds survive following a link and coming Back
+  const mapLook = () => page.evaluate(() => ({
+    transform: document.querySelector(".mindmap-studio-svg > g")?.getAttribute("transform"),
+    nodes: document.querySelectorAll(".mindmap-studio-node").length,
+  }));
+  const svgR = await page.locator(".mindmap-studio-svg").boundingBox();
+  await page.mouse.move(svgR.x + svgR.width / 3, svgR.y + svgR.height / 3);
+  await page.mouse.wheel(0, -300);
+  await sleep(200);
+  const foldHandles = await page.locator(".mindmap-studio-fold").count();
+  if (foldHandles) await page.locator(".mindmap-studio-fold").first().click();
+  await sleep(300);
+  const arranged = await mapLook();
+  await node("看 行李").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(800);
+  await back();
+  const restored = await mapLook();
+  check("remember-map-view: Back restores zoom, pan and folds",
+    foldHandles > 0 && restored.transform === arranged.transform && restored.nodes === arranged.nodes, JSON.stringify({ foldHandles, arranged, restored }));
+  if (foldHandles) await page.locator(".mindmap-studio-fold").first().click();   // unfold again for the checks below
+  await sleep(300);
+
   await node("行程 > Day 2").click({ modifiers: ["ControlOrMeta"] });
   await sleep(900);
   const headingHit = await page.evaluate(() => {
