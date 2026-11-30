@@ -248,6 +248,27 @@ try {
   });
   await sleep(300);
 
+  // hide-nodes: hide from the right-click menu, show hidden nodes faded, show again
+  const menuItem = title => page.locator(".menu-item", { hasText: title }).first();
+  const beforeHide = await read();
+  await node("設計").click({ button: "right" });
+  await menuItem("Hide from mindmap").click();
+  await sleep(600);
+  check("hide-nodes: Hide from mindmap writes the comment and removes the node",
+    (await read()) === beforeHide.replace("- 設計\n", "- 設計 %%mindmap: hide%%\n") && (await node("設計").count()) === 0, await read());
+  const blank = await page.locator(".mindmap-studio-svg").boundingBox();
+  await page.mouse.click(blank.x + 8, blank.y + 8, { button: "right" });
+  await menuItem("Show hidden nodes").click();
+  await sleep(300);
+  check("hide-nodes: Show hidden nodes draws it faded", (await page.locator(".mindmap-studio-node.is-hidden").count()) === 1);
+  await node("設計").click({ button: "right" });
+  await menuItem("Show in mindmap").click();
+  await sleep(600);
+  check("hide-nodes: Show in mindmap removes the comment", (await read()) === beforeHide, await read());
+  await page.mouse.click(blank.x + 8, blank.y + 8, { button: "right" });
+  await menuItem("Show hidden nodes").click();
+  await sleep(300);
+
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();
   await page.keyboard.press("F2");

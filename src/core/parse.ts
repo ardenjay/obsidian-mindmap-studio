@@ -19,6 +19,8 @@ export interface MindNode {
   task: "todo" | "done" | null;
   /** Label on the line from the parent (edge-labels): a trailing `%%edge: …%%` comment, peeled off `text` into `suffix`; null when absent */
   edge: string | null;
+  /** Left out of the mindmap with its subtree (hide-nodes): a trailing `%%mindmap: hide%%` comment, peeled off `text` */
+  hidden: boolean;
   /** 本身範圍的起點：一般節點等於 line；根為 0 */
   bodyStart: number;
   /** 本身＋歸屬內容的結尾（不含），也就是下一個節點所在行 */
@@ -75,22 +77,28 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, edge: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, hidden: false, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
 
 /** Trailing edge-label comment (edge-labels design decision 1); the label cannot contain `%%` */
 export const EDGE = /\s*%%edge:\s*((?:(?!%%).)*?)\s*%%$/;
 
+/** Trailing hide comment (hide-nodes design decision 1); spaces inside are optional */
+export const HIDE = /\s*%%\s*mindmap:\s*hide\s*%%$/;
+export const HIDE_MARK = "%%mindmap: hide%%";
+
 /** 依「行」與「行尾那段原始文字」切出 prefix／文字／suffix */
 function split(n: MindNode, line: string, tail: string): void {
   const lead = /^\s*/.exec(tail)![0].length;
   let text = tail.trim();
   const start = line.length - tail.length + lead;
-  const m = EDGE.exec(text);
-  if (m) {
-    text = text.slice(0, m.index);
-    n.edge = m[1]!;
+  // Edge and hide comments may come in either order at the end of the line
+  for (;;) {
+    const m = EDGE.exec(text), h = m ? null : HIDE.exec(text);
+    if (m) { text = text.slice(0, m.index); n.edge = m[1]!; }
+    else if (h) { text = text.slice(0, h.index); n.hidden = true; }
+    else break;
   }
   n.text = text;
   n.prefix = line.slice(0, start);

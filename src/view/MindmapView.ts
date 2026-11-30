@@ -179,9 +179,15 @@ export class MindmapView extends FileView implements HoverParent {
     // registerDomEvent 只收 HTMLElement；SVG 的事件自己掛，並登記在卸載時拿掉
     const wheel = (e: WheelEvent) => this.onWheel(e);
     const down = (e: MouseEvent) => this.onMouseDown(e);
+    const menu = (e: MouseEvent) => this.onContextMenu(e);
     this.svg.addEventListener("wheel", wheel, { passive: false });
     this.svg.addEventListener("mousedown", down);
-    this.register(() => { this.svg.removeEventListener("wheel", wheel); this.svg.removeEventListener("mousedown", down); });
+    this.svg.addEventListener("contextmenu", menu);
+    this.register(() => {
+      this.svg.removeEventListener("wheel", wheel);
+      this.svg.removeEventListener("mousedown", down);
+      this.svg.removeEventListener("contextmenu", menu);
+    });
 
     // 與筆記同步：任何來源的修改都重新剖析重畫（design.md 決策 6）
     this.registerEvent(this.app.vault.on("modify", f => { if (f === this.file) void this.reload(); }));
@@ -233,6 +239,14 @@ export class MindmapView extends FileView implements HoverParent {
   private branch = new Map<MindNode, number>();
   /** 目前畫的這棵樹每個節點的層級（根 0、第一層 1）；每次 draw 重算 */
   private depth = new Map<MindNode, number>();
+  /** Show hidden nodes, faded (hide-nodes decision 4); per tab, off when it opens */
+  private showHidden = false;
+  /** Hidden nodes and everything under them, in the tree being drawn */
+  private faded = new Set<MindNode>();
+  /** Left out of the map right now (hide-nodes decision 3) */
+  private isHiddenNow = (n: MindNode): boolean => n.hidden && !this.showHidden;
+  /** Children the map shows */
+  private shownChildren(n: MindNode): MindNode[] { return n.children.filter(c => !this.isHiddenNow(c)); }
 
   private tierOf(n: MindNode): Tier {
     const d = this.depth.get(n) ?? 2;
@@ -284,13 +298,18 @@ export class MindmapView extends FileView implements HoverParent {
                marks: { preview?: Set<MindNode>; dropNo?: MindNode | null }, sides: Sides = this.sides): Map<MindNode, Box> {
     this.stage.empty();
     this.depth = new Map();
-    const walk = (n: MindNode, d: number) => { this.depth.set(n, d); n.children.forEach(c => walk(c, d + 1)); };
-    walk(root, 0);
+    this.faded = new Set();
+    const walk = (n: MindNode, d: number, hidden: boolean) => {
+      this.depth.set(n, d);
+      if (hidden) this.faded.add(n);
+      n.children.forEach(c => walk(c, d + 1, hidden || c.hidden));
+    };
+    walk(root, 0, false);
     // 只往右：所有第一層都放右邊，不讀 frontmatter 的固定（settings 決策 4）
     const rightOnly = this.settings.direction === "right";
     const pinned = (n: MindNode) => rightOnly ? "right" as const
       : sides.left.includes(n.text) ? "left" as const : sides.right.includes(n.text) ? "right" as const : undefined;
-    const boxes = layout(root, n => this.measure(n), this.gaps, isCollapsed, pinned, n => this.edgeWidth(n));
+    const boxes = layout(root, n => this.measure(n), this.gaps, isCollapsed, pinned, n => this.edgeWidth(n), this.isHiddenNow);
     // 彩色分支主題用：每個節點屬於第幾個第一層分支
     const branch = new Map<MindNode, number>();
     root.children.forEach((c, i) => { const walkB = (x: MindNode) => { branch.set(x, i % 6); x.children.forEach(walkB); }; walkB(c); });
@@ -339,6 +358,7 @@ export class MindmapView extends FileView implements HoverParent {
           if (this.depth.get(c) === 1) path.addClass("is-d1");
           if (this.branch.has(c)) path.addClass(`mm-branch-${this.branch.get(c)}`);
           if (marks.preview?.has(c)) path.addClass("is-preview");
+          if (this.faded.has(c)) path.addClass("is-hidden");
           edges.appendChild(path);
           // Invisible wide stroke so the thin line is easy to double-click (edge-labels decision 5)
           const hitPath = document.createElementNS(SVG_NS, "path");
@@ -366,6 +386,7 @@ export class MindmapView extends FileView implements HoverParent {
       const g = this.drawNode(n, b, isCollapsed(n));
       if (marks.preview?.has(n)) g.addClass("is-preview");
       if (marks.dropNo === n) g.addClass("is-drop-no");
+      if (this.faded.has(n)) g.addClass("is-hidden");
       nodes.appendChild(g);
     }
     this.maskEdges(edges, edgeLabelHoles(labelled), edgeMaskRegion([...boxes.values()]));
@@ -482,7 +503,8 @@ export class MindmapView extends FileView implements HoverParent {
       });
     }
 
-    if (n.children.length) {
+    const shown = this.shownChildren(n).length;           // hidden children do not count (hide-nodes)
+    if (shown) {
       // 收合標記：圓點；收合時顯示隱藏的子節點數
       const fold = document.createElementNS(SVG_NS, "g");
       fold.addClass("mindmap-studio-fold");
@@ -495,7 +517,7 @@ export class MindmapView extends FileView implements HoverParent {
         const t = document.createElementNS(SVG_NS, "text");
         t.setAttribute("text-anchor", "middle");
         t.setAttribute("dominant-baseline", "central");
-        t.textContent = String(n.children.length);
+        t.textContent = String(shown);
         fold.appendChild(t);
       }
       fold.addEventListener("mousedown", e => e.stopPropagation());
@@ -583,8 +605,36 @@ export class MindmapView extends FileView implements HoverParent {
     }
   }
 
+  /**
+   * Right-click menu (hide-nodes decision 5): on a node other than the root, hide it from the map or show it
+   * again; everywhere, the per-tab "Show hidden nodes" toggle.
+   */
+  private onContextMenu(e: MouseEvent): void {
+    if (this.input || !this.root) return;
+    e.preventDefault();
+    const n = this.nodeAt(e.target);
+    const menu = new Menu();
+    if (n) {
+      this.select(n);
+      const path = pathOf(this.root, n);
+      if (n.kind !== "root" && path) {
+        menu.addItem(i => i.setTitle(n.hidden ? "Show in mindmap" : "Hide from mindmap").setIcon(n.hidden ? "eye" : "eye-off")
+          .onClick(() => void this.apply({ type: "setHidden", path, expect: n.text, hidden: !n.hidden })));
+        menu.addSeparator();
+      }
+    }
+    menu.addItem(i => i.setTitle("Show hidden nodes").setIcon("eye").setChecked(this.showHidden)
+      .onClick(() => {
+        this.showHidden = !this.showHidden;
+        // A node that is about to disappear cannot stay selected
+        if (!this.showHidden && this.selected && this.faded.has(this.selected)) this.select(null);
+        this.render();
+      }));
+    menu.showAtMouseEvent(e);
+  }
+
   private toggleFold(n: MindNode): void {
-    if (!n.children.length) return;
+    if (!this.shownChildren(n).length) return;
     if (this.collapsed.has(n)) this.collapsed.delete(n); else this.collapsed.add(n);
     this.render();
     this.saveLayout();
@@ -805,7 +855,7 @@ export class MindmapView extends FileView implements HoverParent {
 
     switch (action) {
       case "selectUp": case "selectDown": case "selectParent": case "selectChild": {
-        const p = navigate(this.root, path, action, x => this.collapsed.has(x));
+        const p = navigate(this.root, path, action, x => this.collapsed.has(x), this.isHiddenNow);
         const next = p.reduce<MindNode>((x, i) => x.children[i]!, this.root);
         this.select(next);
         void this.followInEditors(next);

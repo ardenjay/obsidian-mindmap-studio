@@ -51,6 +51,9 @@
 .mindmap-studio-node.is-preview rect { fill-opacity: .6; stroke: var(--mm-preview); stroke-width: 2; }
 .mindmap-studio-node.is-preview text { opacity: .6; }
 .mindmap-studio-node.is-preview .mindmap-studio-fold, .mindmap-studio-node.is-dragging .mindmap-studio-fold { display: none; }
+/* hide-nodes: hidden nodes, drawn only while "Show hidden nodes" is on */
+.mindmap-studio-node.is-hidden { opacity: .4; }
+.mindmap-studio-edge.is-hidden { opacity: .4; stroke-dasharray: 4 3; }
 .mindmap-studio-placeholder { fill: var(--mm-preview); opacity: .85; }
 
 /* 收合圓點：小而低調 */

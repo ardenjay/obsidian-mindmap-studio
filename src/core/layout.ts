@@ -65,11 +65,13 @@ export function layout(
   pinned: (n: MindNode) => Side | undefined = () => undefined,
   /** Width of the label on the line into a node (edge-labels); the parent→children gap grows by the widest */
   edgeWidth: (n: MindNode) => number = () => 0,
+  /** Left out with its subtree, like a collapsed node's children (hide-nodes) */
+  isHidden: (n: MindNode) => boolean = () => false,
 ): Map<MindNode, Box> {
   const pos = new Map<MindNode, Box>();
   const sizes = new Map<MindNode, { w: number; h: number }>();
   const heights = new Map<MindNode, number>();
-  const visibleChildren = (n: MindNode) => (isCollapsed(n) ? [] : n.children);
+  const visibleChildren = (n: MindNode) => (isCollapsed(n) ? [] : n.children.filter(c => !isHidden(c)));
 
   // 子樹高度：節點本身與子節點區塊取大者
   const measure = (n: MindNode): number => {

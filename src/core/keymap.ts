@@ -39,17 +39,24 @@ export function navigate(
   root: MindNode, path: number[],
   dir: "selectUp" | "selectDown" | "selectParent" | "selectChild",
   isCollapsed: (n: MindNode) => boolean = () => false,
+  /** Nodes left out of the map are skipped (hide-nodes) */
+  isHidden: (n: MindNode) => boolean = () => false,
 ): number[] {
   const at = (p: number[]) => p.reduce<MindNode | undefined>((n, i) => n?.children[i], root);
   const node = at(path);
   if (!node) return [];
   switch (dir) {
     case "selectParent": return path.slice(0, -1);
-    case "selectChild": return node.children.length && !isCollapsed(node) ? [...path, 0] : path;
+    case "selectChild": {
+      const i = isCollapsed(node) ? -1 : node.children.findIndex(c => !isHidden(c));
+      return i >= 0 ? [...path, i] : path;
+    }
     default: {
       if (!path.length) return path;
       const parent = at(path.slice(0, -1))!;
-      const i = path[path.length - 1]! + (dir === "selectUp" ? -1 : 1);
+      const step = dir === "selectUp" ? -1 : 1;
+      let i = path[path.length - 1]! + step;
+      while (i >= 0 && i < parent.children.length && isHidden(parent.children[i]!)) i += step;
       return i >= 0 && i < parent.children.length ? [...path.slice(0, -1), i] : path;
     }
   }

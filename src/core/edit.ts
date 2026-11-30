@@ -4,7 +4,7 @@
  * 只對原文打補丁，不重新序列化整棵樹（design.md 決策 2）：沒被操作影響的行逐字不變。
  * 每個操作都帶「節點路徑＋預期文字」，在當下的原文裡找不回同一個節點就拒絕（決策 5）。
  */
-import { content, parse, type MindNode, type ParsedNote } from "./parse";
+import { content, HIDE_MARK, parse, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
 import { readSides, setSides, type Sides } from "./sides";
 import type { Side } from "./layout";
@@ -20,6 +20,8 @@ export type EditOp =
   | { type: "delete"; path: Path; expect: string }
   /** Set (or with an empty label, remove) the label on the line into this node (edge-labels) */
   | { type: "setEdge"; path: Path; expect: string; label: string }
+  /** Hide the node from the mindmap, or show it again (hide-nodes) */
+  | { type: "setHidden"; path: Path; expect: string; hidden: boolean }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
   | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition;
       /** 落在第一層時要固定的那一側（pinned-sides）；不給就不動固定清單 */
@@ -105,6 +107,7 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
     case "addSibling": return addSibling(note, op.path, clean(op.text));
     case "delete":     return remove(note, target, op.path);
     case "setEdge":    return setEdge(note, target, op.path, op.label);
+    case "setHidden":  return setHidden(note, target, op.path, op.hidden);
     case "moveUp":     return swap(note, op.path, -1);
     case "moveDown":   return swap(note, op.path, +1);
     case "indent":     return target.kind === "heading" ? shiftHeading(note, target, +1) : indentList(note, op.path);
@@ -132,13 +135,25 @@ function rename(note: ParsedNote, n: MindNode, path: Path, newText: string): Edi
 function setEdge(note: ParsedNote, n: MindNode, path: Path, label: string): EditResult {
   if (n.kind === "root") return fail("invalid");
   const l = label.replace(/\r?\n/g, " ").replace(/%%+/g, "%").trim();
+  return rewriteTail(note, n, l || null, n.hidden, path);
+}
+
+/** Add or remove the hide comment; hiding focuses the parent, since the node leaves the map (hide-nodes decision 2) */
+function setHidden(note: ParsedNote, n: MindNode, path: Path, hidden: boolean): EditResult {
+  if (n.kind === "root") return fail("invalid");
+  return rewriteTail(note, n, n.edge, hidden, hidden ? path.slice(0, -1) : path);
+}
+
+/** Node line = prefix, text, then the edge comment and the hide comment, then the original trailing spaces */
+function rewriteTail(note: ParsedNote, n: MindNode, edge: string | null, hidden: boolean, focus: Path): EditResult {
   const lines = note.lines.slice();
   const raw = lines[n.line]!;
   const head = n.prefix + n.text;
   const trailing = /\s*$/.exec(n.suffix)![0];
-  const comment = l ? `${/\s$/.test(head) ? "" : " "}%%edge: ${l}%%` : "";
+  const parts = [...(edge ? [`%%edge: ${edge}%%`] : []), ...(hidden ? [HIDE_MARK] : [])];
+  const comment = parts.length ? `${/\s$/.test(head) ? "" : " "}${parts.join(" ")}` : "";
   lines[n.line] = head + comment + trailing + eolOf(raw);
-  return { ok: true, text: lines.join(""), focus: path };
+  return { ok: true, text: lines.join(""), focus };
 }
 
 /** 節點文字只取第一行、去頭尾空白 */
