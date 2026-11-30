@@ -16,6 +16,11 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 - **Minimal diffs.** Only the edited lines change; list markers, indentation and blank lines elsewhere are preserved.
 - **Stays in sync.** Edits in the editor update the map immediately.
 - **Linked maps.** `[[wikilinks]]` in nodes are clickable: follow one to open that note as a mindmap, and use Back to return.
+- **Labels on lines.** Write a short label on the line between two nodes, drawn like connector text in draw.io: no box, the line breaks around the text.
+- **Jump to the section.** Clicking a node (or moving to it with the arrow keys) scrolls the note's open editor to that line and outlines the section in yellow for a moment. A note behind another tab is brought to the front. The map keeps focus, so you can keep navigating.
+- **Hide nodes.** Leave bookkeeping sections (progress, review dates…) out of the map without removing them from the note. Hidden nodes can be shown faded and brought back at any time.
+- **Use the selection.** The selected node's Markdown, with its children, becomes the page's text selection: `Ctrl/Cmd` + `C` copies it, and plugins that read the current selection (such as AI chat sidebars) receive it.
+- **Remembers your view.** Zoom, position and folded branches are kept when you go Back and Forward and when Obsidian restarts.
 
 ## Usage
 
@@ -23,7 +28,7 @@ Open a note and run **Mindmap Studio: Open current note as mindmap** from the co
 
 | Action | Keys / mouse |
 | --- | --- |
-| Select | Click, or arrow keys |
+| Select (and jump to it in the open note) | Click, or arrow keys |
 | Rename | Double-click or `F2`; `Enter` to save, `Esc` to cancel |
 | Add child / sibling | `Tab` / `Enter` |
 | Delete (with subtree) | `Delete` |
@@ -36,6 +41,10 @@ Open a note and run **Mindmap Studio: Open current note as mindmap** from the co
 | Follow a `[[link]]` | `Ctrl/Cmd` + click the node, or click its ↗ badge (same tab; `Back` returns) |
 | Follow in a new tab | `Ctrl/Cmd` + `Shift` + click, or middle-click the ↗ badge |
 | Insert a link | Type `[[` while renaming a node and pick a note |
+| Preview a linked note | Hover a linked node with `Ctrl/Cmd` held (Page Preview core plugin) |
+| Label a line | Double-click the line or its label, or `Shift` + `F2` for the line into the selected node; save an empty label to remove it |
+| Hide a node (with subtree) | Right-click it → **Hide from mindmap** |
+| Show hidden nodes | Right-click → **Show hidden nodes** (faded, this tab only); right-click one → **Show in mindmap** to bring it back |
 
 ## Settings
 
@@ -61,6 +70,17 @@ mindmap-right:
 ```
 
 Remove these properties to return to automatic balancing. In the "Right only" layout nothing is written.
+
+## Comments in your note
+
+Line labels and hidden nodes are stored as Obsidian comments at the end of the node's line, so they stay with the node when you rename or move it, and they do not show in reading view:
+
+```markdown
+# Progress %%mindmap: hide%%
+- Vision %%edge: used for%%
+```
+
+You can also type these comments yourself in the editor; delete one to remove the label or show the node again.
 
 ## Notes
 
