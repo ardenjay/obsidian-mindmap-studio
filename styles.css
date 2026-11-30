@@ -117,3 +117,25 @@
   clip-path: inset(50%); opacity: 0; pointer-events: none;
   white-space: pre; user-select: text; -webkit-user-select: text;
 }
+
+/* follow-in-editor: a box around the section the editor jumped to, fading out (src/view/flash.ts) */
+@property --mm-flash { syntax: "<color>"; inherits: true; initial-value: transparent; }
+.mindmap-studio-flash {
+  --mm-flash: rgba(var(--color-yellow-rgb), 0.85);
+  background-color: rgba(var(--color-yellow-rgb), 0.15);
+  box-shadow: inset 2px 0 0 var(--mm-flash), inset -2px 0 0 var(--mm-flash);
+  animation: mindmap-studio-flash-fade 2.6s ease-in forwards;
+}
+.mindmap-studio-flash.mindmap-studio-flash-first {
+  box-shadow: inset 2px 0 0 var(--mm-flash), inset -2px 0 0 var(--mm-flash), inset 0 2px 0 var(--mm-flash);
+}
+.mindmap-studio-flash.mindmap-studio-flash-last {
+  box-shadow: inset 2px 0 0 var(--mm-flash), inset -2px 0 0 var(--mm-flash), inset 0 -2px 0 var(--mm-flash);
+}
+.mindmap-studio-flash.mindmap-studio-flash-first.mindmap-studio-flash-last {
+  box-shadow: inset 0 0 0 2px var(--mm-flash);
+}
+@keyframes mindmap-studio-flash-fade {
+  0%, 70% { --mm-flash: rgba(var(--color-yellow-rgb), 0.85); }
+  100% { --mm-flash: transparent; background-color: transparent; }
+}

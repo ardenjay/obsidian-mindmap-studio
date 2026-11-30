@@ -1,6 +1,7 @@
 import { Plugin, TFile } from "obsidian";
 import { normalizeSettings, type Settings } from "./core/appearance";
 import { MindmapSettingTab } from "./settings";
+import { flashField } from "./view/flash";
 import { HOVER_SOURCE, MindmapView, VIEW_TYPE } from "./view/MindmapView";
 
 export default class MindmapStudioPlugin extends Plugin {
@@ -10,6 +11,8 @@ export default class MindmapStudioPlugin extends Plugin {
     this.prefs = normalizeSettings(await this.loadData());
     this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs));
     this.addSettingTab(new MindmapSettingTab(this.app, this));
+    // Box around the section an editor jumped to from the map (follow-in-editor)
+    this.registerEditorExtension(flashField);
     // Page preview for links in nodes; like the editor, it needs Ctrl/Cmd by default
     this.registerHoverLinkSource(HOVER_SOURCE, { display: "Mindmap Studio", defaultMod: true });
 

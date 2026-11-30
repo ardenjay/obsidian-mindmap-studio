@@ -5,7 +5,7 @@
  * through onUnloadFile / onLoadFile.
  */
 type Cb = (...a: unknown[]) => unknown;
-const el = () => ({ addClass() {}, removeClass() {}, setCssProps() {}, empty() {}, addEventListener() {} });
+const el = () => ({ focus() {}, addClass() {}, removeClass() {}, setCssProps() {}, empty() {}, addEventListener() {} });
 
 export class TFile { path = ""; basename = ""; extension = "md"; }
 export const makeFile = (path: string): TFile =>
@@ -51,14 +51,64 @@ export class FileView extends ItemView {
   canAcceptExtension(_ext: string): boolean { return false; }
 }
 
-/** A leaf whose vault holds the given files */
-export function makeLeaf(files: TFile[]) {
+type Pos = { line: number; ch: number };
+
+/** An open note: records where the map moved its cursor or scroll */
+export class MarkdownView {
+  file: TFile | null = null;
+  mode: "source" | "preview" = "source";
+  shown = true;
+  containerEl = { isShown: () => this.shown };
+  editor = {
+    cursor: null as Pos | null,
+    scrolled: null as unknown[] | null,
+    focused: false,
+    last: 0,
+    setCursor(pos: Pos) { this.cursor = pos; },
+    scrollIntoView(range: unknown, center?: boolean) { this.scrolled = [range, center]; },
+    lastLine() { return this.last; },
+    focus() { this.focused = true; },
+  };
+  previewMode = { scroll: null as number | null, applyScroll(line: number) { this.scroll = line; } };
+  getMode() { return this.mode; }
+}
+export const makeMarkdownView = (file: TFile, mode: "source" | "preview", lastLine: number, shown = true): MarkdownView => {
+  const v = new MarkdownView();
+  v.file = file; v.mode = mode; v.editor.last = lastLine; v.shown = shown;
+  return v;
+};
+
+/** A background tab Obsidian has not loaded yet: its view becomes `loaded` once revealed */
+export interface Deferred { deferred: true; file: string; loaded: MarkdownView }
+export const makeDeferred = (loaded: MarkdownView): Deferred => ({ deferred: true, file: loaded.file!.path, loaded });
+
+interface EditorLeaf { view: unknown; getViewState(): { type: string; state: { file?: string } }; loaded?: MarkdownView }
+
+/**
+ * A leaf whose vault holds the given files; `editors` are the open Markdown tabs. The workspace records the
+ * leaves it revealed and made active, so tests can check that the map takes focus back.
+ */
+export function makeLeaf(files: TFile[], editors: (MarkdownView | Deferred)[] = []) {
   const byPath = new Map(files.map(f => [f.path, f]));
+  const leaves: EditorLeaf[] = editors.map(e => "deferred" in e
+    ? { view: {}, loaded: e.loaded, getViewState: () => ({ type: "markdown", state: { file: e.file } }) }
+    : { view: e, getViewState: () => ({ type: "markdown", state: { file: e.file?.path } }) });
+  const workspace = {
+    revealed: [] as unknown[],
+    activated: [] as unknown[],
+    getLeavesOfType: (t: string) => (t === "markdown" ? leaves : []),
+    async revealLeaf(leaf: EditorLeaf) {
+      workspace.revealed.push(leaf);
+      if (leaf.loaded) leaf.view = leaf.loaded;
+      if (leaf.view instanceof MarkdownView) leaf.view.shown = true;
+    },
+    setActiveLeaf(leaf: unknown) { workspace.activated.push(leaf); },
+  };
   return {
     app: {
       scope: {},
       vault: { getAbstractFileByPath: (p: string) => byPath.get(p) ?? null, read: async () => "" },
-      workspace: {},
+      workspace,
     },
   };
 }

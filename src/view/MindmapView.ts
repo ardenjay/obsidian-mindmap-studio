@@ -4,7 +4,7 @@
  * 這一層刻意保持薄：剖析（parse）、編輯（applyEdit）、版面（layout）、按鍵（keyToAction）、
  * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
  */
-import { FileView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { FileView, MarkdownView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText, taskPrefix } from "../core/display";
 import { findSlot } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
@@ -14,7 +14,9 @@ import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { LinkSuggest } from "./LinkSuggest";
 import { parse, splitLines, type MindNode } from "../core/parse";
-import { subtreeMarkdown } from "../core/selection";
+import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
+import { flashLines } from "./flash-effects";
+import type { EditorView } from "@codemirror/view";
 import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
@@ -546,6 +548,41 @@ export class MindmapView extends FileView implements HoverParent {
     else if (!md && owned) sel.removeAllRanges();
   }
 
+  /**
+   * Show a node the user selected in every open editor of this note (follow-in-editor): cursor at the start of
+   * its line in editing mode, scrolled to it in reading mode. Neither takes focus, so the map keeps the keyboard
+   * and its page selection. Only user selections call this; the map's own re-selections would move the cursor
+   * while the user types in the note.
+   */
+  private async followInEditors(n: MindNode | null): Promise<void> {
+    if (!n || !this.file) return;
+    const ws = this.app.workspace, path = this.file.path;
+    // By view state, which also names the file of a background tab Obsidian has not loaded yet
+    const leaves = ws.getLeavesOfType("markdown").filter(l => (l.getViewState().state as { file?: string } | undefined)?.file === path);
+    if (!leaves.length) return;
+    const shown = (l: WorkspaceLeaf) => l.view instanceof MarkdownView && l.view.containerEl.isShown();
+    if (!leaves.some(shown)) {
+      // Only behind other tabs: bring one forward (loading it), then take focus back for the keyboard and Claudian
+      await ws.revealLeaf(leaves[0]!);
+      ws.setActiveLeaf(this.leaf, { focus: true });
+      this.contentEl.focus();
+      this.syncSelectionText(true);
+    }
+    const target = sourceLine(n);
+    const section = n.kind === "root" ? null : sectionRange(splitLines(this.text), n);
+    for (const leaf of leaves) {
+      const v = leaf.view;
+      if (!(v instanceof MarkdownView)) continue;
+      if (v.getMode() === "preview") { v.previewMode.applyScroll(target); continue; }
+      const pos = { line: Math.min(target, v.editor.lastLine()), ch: 0 };
+      v.editor.setCursor(pos);
+      v.editor.scrollIntoView({ from: pos, to: pos }, true);
+      // Box the section for a moment; `cm` is the editor's CodeMirror view (not in the typed API)
+      const cm = (v.editor as unknown as { cm?: EditorView }).cm;
+      if (section && cm) flashLines(cm, section.from, section.to);
+    }
+  }
+
   private toggleFold(n: MindNode): void {
     if (!n.children.length) return;
     if (this.collapsed.has(n)) this.collapsed.delete(n); else this.collapsed.add(n);
@@ -769,7 +806,9 @@ export class MindmapView extends FileView implements HoverParent {
     switch (action) {
       case "selectUp": case "selectDown": case "selectParent": case "selectChild": {
         const p = navigate(this.root, path, action, x => this.collapsed.has(x));
-        this.select(p.reduce<MindNode>((x, i) => x.children[i]!, this.root));
+        const next = p.reduce<MindNode>((x, i) => x.children[i]!, this.root);
+        this.select(next);
+        void this.followInEditors(next);
         return;
       }
       case "toggleFold": return this.toggleFold(n);
@@ -914,6 +953,7 @@ export class MindmapView extends FileView implements HoverParent {
         const links = hit ? findLinks(hit.text) : [];
         if (links.length && (ev.ctrlKey || ev.metaKey)) { this.select(hit); this.openLinks(links, ev, ev.shiftKey); return; }
         this.select(hit);
+        if (e.detail < 2) void this.followInEditors(hit);
         // 雙擊（第二下的 mousedown，detail = 2）進入改字；自己判斷，不靠 dblclick 事件
         if (hit && e.detail >= 2) this.startEdit(hit, false);
         return;

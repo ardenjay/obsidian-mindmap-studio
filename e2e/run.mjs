@@ -189,6 +189,65 @@ try {
   await page.keyboard.press("Escape");
   await sleep(100);
 
+  // follow-in-editor: the note's open editor follows nodes the user selects; the map keeps focus
+  const editorState = () => page.evaluate(p => {
+    const v = window.app.workspace.getLeavesOfType("markdown").map(l => l.view).find(x => x.file?.path === p);
+    const map = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0].view;
+    return { line: v?.editor.getCursor().line, mapFocused: map.containerEl.contains(document.activeElement) };
+  }, NOTE);
+  await node("需求").click();
+  await sleep(100);
+  let ed = await editorState();
+  check("follow-in-editor: clicking a node moves the open editor to its line, the map keeps focus",
+    ed.line === 1 && ed.mapFocused, JSON.stringify(ed));
+  const boxedLines = () => page.evaluate(() => [...document.querySelectorAll(".cm-line.mindmap-studio-flash")].map(l => l.textContent));
+  const flashBox = await boxedLines();      // 需求 and its child 訪談 (live preview may hide the list markers)
+  check("follow-in-editor: the section is boxed", flashBox.length === 2, JSON.stringify(flashBox));
+  await sleep(3000);
+  check("follow-in-editor: the box goes away", (await boxedLines()).length === 0);
+  await page.keyboard.press("ArrowDown");
+  await sleep(100);
+  ed = await editorState();
+  check("follow-in-editor: arrow keys move the editor too", ed.line === 3, JSON.stringify(ed));
+  const typed = await page.evaluate(async p => {
+    const v = window.app.workspace.getLeavesOfType("markdown").map(l => l.view).find(x => x.file?.path === p);
+    v.editor.setCursor({ line: 5, ch: 0 });
+    v.editor.replaceRange("x", { line: 5, ch: 0 });
+    await new Promise(r => setTimeout(r, 2500));      // Obsidian saves, the map reloads and keeps its selection
+    const line = v.editor.getCursor().line;
+    v.editor.replaceRange("", { line: 5, ch: 0 }, { line: 5, ch: 1 });
+    await new Promise(r => setTimeout(r, 2500));      // back to the original text for the checks below
+    return line;
+  }, NOTE);
+  check("follow-in-editor: the map reloading does not move the editor's cursor", typed === 5, String(typed));
+  // The note behind another tab in its pane: clicking a node brings it to the front
+  await page.evaluate(async p => {
+    const ws = window.app.workspace;
+    const note = ws.getLeavesOfType("markdown").find(l => l.view.file?.path === p);
+    ws.setActiveLeaf(note, { focus: false });
+    const front = ws.getLeaf("tab");
+    await front.openFile(await window.app.vault.create("follow-front.md", "front"));
+    window.__followFront = front;
+    ws.setActiveLeaf(ws.getLeavesOfType("mindmap-studio-view")[0], { focus: true });
+  }, NOTE);
+  await sleep(300);
+  await node("設計").click();
+  await sleep(500);
+  const bg = await page.evaluate(p => {
+    const note = window.app.workspace.getLeavesOfType("markdown").find(l => l.view.file?.path === p);
+    const map = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0].view;
+    return { shown: note.view.containerEl.isShown(), line: note.view.editor.getCursor().line,
+      mapFocused: map.containerEl.contains(document.activeElement) };
+  }, NOTE);
+  check("follow-in-editor: a note behind another tab is brought to the front and followed",
+    bg.shown && bg.line === 3 && bg.mapFocused, JSON.stringify(bg));
+  await page.evaluate(async () => {
+    window.__followFront.detach();
+    await window.app.vault.delete(window.app.vault.getAbstractFileByPath("follow-front.md"));
+    window.app.workspace.setActiveLeaf(window.app.workspace.getLeavesOfType("mindmap-studio-view")[0], { focus: true });
+  });
+  await sleep(300);
+
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();
   await page.keyboard.press("F2");

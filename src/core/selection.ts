@@ -4,6 +4,19 @@
  */
 import type { MindNode } from "./parse";
 
+/** The note line a node starts on, for showing it in an editor (follow-in-editor); the root is the top */
+export function sourceLine(node: MindNode): number {
+  return node.kind === "root" ? 0 : node.line;
+}
+
+/** First and last line (0-based, both included) of a node's section, without blank lines that only separate it */
+export function sectionRange(lines: string[], node: MindNode): { from: number; to: number } {
+  const from = sourceLine(node);
+  let to = Math.max(from, node.end - 1);
+  while (to > from && lines[to]?.trim() === "") to--;
+  return { from, to };
+}
+
 export function subtreeMarkdown(lines: string[], node: MindNode): string {
   const start = node.kind === "root" ? 0 : node.line;
   const part = lines.slice(start, node.end);
