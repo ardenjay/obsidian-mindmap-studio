@@ -20,6 +20,22 @@ export function carryOver(keys: Set<string>, root: MindNode): Set<MindNode> {
 }
 
 /** 節點在樹中的路徑 */
+/**
+ * The node the map can show in place of `n`: `n` itself, or the last node on its path from the root before the
+ * first hidden one (fix-hidden-node-keys decision 3).
+ */
+export function shownAncestor(root: MindNode, n: MindNode, isHidden: (x: MindNode) => boolean): MindNode {
+  const path = pathOf(root, n);
+  if (!path) return n;
+  let cur = root;
+  for (const i of path) {
+    const c = cur.children[i]!;
+    if (isHidden(c)) return cur;
+    cur = c;
+  }
+  return cur;
+}
+
 export function pathOf(root: MindNode, target: MindNode): number[] | null {
   const walk = (n: MindNode, path: number[]): number[] | null => {
     if (n === target) return path;

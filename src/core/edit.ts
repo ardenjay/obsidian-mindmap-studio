@@ -22,7 +22,9 @@ export type EditOp =
   | { type: "setEdge"; path: Path; expect: string; label: string }
   /** Hide the node from the mindmap, or show it again (hide-nodes) */
   | { type: "setHidden"; path: Path; expect: string; hidden: boolean }
-  | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string }
+  | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string;
+      /** Hidden nodes are not on the map: move past them, relative to the nearest shown sibling (fix-hidden-node-keys) */
+      skipHidden?: boolean }
   | { type: "drop"; path: Path; expect: string; target: Path; targetExpect: string; position?: DropPosition;
       /** 落在第一層時要固定的那一側（pinned-sides）；不給就不動固定清單 */
       side?: Side;
@@ -100,6 +102,10 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
   const note = parse(text, "");
   const target = nodeAt(note.root, op.path);
   if (!target || (target.kind !== "root" && target.text !== op.expect)) return fail("stale");
+  if ((op.type === "moveUp" || op.type === "moveDown" || op.type === "indent") && op.skipHidden) {
+    const past = pastHidden(note, op.path, op.type);
+    if (past) return past;
+  }
 
   switch (op.type) {
     case "rename":     return rename(note, target, op.path, op.text);
@@ -118,6 +124,24 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
       return dropInto(note, op.path, op.target, op.position ?? "inside");
     }
   }
+}
+
+/**
+ * A move or indent whose neighbour in that direction is hidden: jump over the hidden siblings as a drop before
+ * (up), after (down) or into (indent) the nearest shown sibling (fix-hidden-node-keys decision 2). Returns null
+ * when the neighbour is shown, so the usual swap / indent runs unchanged.
+ */
+function pastHidden(note: ParsedNote, path: Path, type: "moveUp" | "moveDown" | "indent"): EditResult | null {
+  if (!path.length) return null;
+  const parentPath = path.slice(0, -1);
+  const parent = nodeAt(note.root, parentPath)!;
+  const step = type === "moveDown" ? 1 : -1;
+  let j = path[path.length - 1]! + step;
+  if (!parent.children[j]?.hidden) return null;
+  while (parent.children[j]?.hidden) j += step;
+  if (!parent.children[j]) return fail("invalid");
+  const position: DropPosition = type === "moveUp" ? "before" : type === "moveDown" ? "after" : "inside";
+  return dropInto(note, path, [...parentPath, j], position);
 }
 
 function rename(note: ParsedNote, n: MindNode, path: Path, newText: string): EditResult {

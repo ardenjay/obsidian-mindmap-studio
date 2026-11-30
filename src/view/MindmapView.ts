@@ -21,7 +21,7 @@ import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
-import { carryOver, keyOf, pathOf } from "../core/state";
+import { carryOver, keyOf, pathOf, shownAncestor } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-studio-view";
 
@@ -215,6 +215,8 @@ export class MindmapView extends FileView implements HoverParent {
     this.root = parse(text, this.file.basename).root;
     this.collapsed = carryOver(foldKeys, this.root);
     this.selected = [...carryOver(selKeys, this.root)][0] ?? null;
+    // A node hidden meanwhile (e.g. from the editor) cannot stay selected: keys would act on it unseen
+    if (this.selected) this.selected = shownAncestor(this.root, this.selected, this.isHiddenNow);
     this.render();
     // Only re-select if the page selection is still ours: the note may be changing in an editor that has it
     this.syncSelectionText(this.ownsPageSelection());
@@ -867,7 +869,8 @@ export class MindmapView extends FileView implements HoverParent {
       case "addChild": return this.apply({ type: "addChild", path, expect: n.text, text: "" }, true);
       case "addSibling": return this.apply({ type: "addSibling", path, expect: n.text, text: "" }, true);
       case "delete": return this.apply({ type: "delete", path, expect: n.text });
-      default: return this.apply({ type: action, path, expect: n.text });
+      // Moves and indents relative to what the map shows (fix-hidden-node-keys)
+      default: return this.apply({ type: action, path, expect: n.text, skipHidden: !this.showHidden });
     }
   }
 
