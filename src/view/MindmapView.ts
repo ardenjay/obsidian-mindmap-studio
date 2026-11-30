@@ -287,7 +287,12 @@ export class MindmapView extends FileView implements HoverParent {
 
   private linkSignature(): string {
     const out: string[] = [];
-    const walk = (n: MindNode) => { for (const l of findLinks(n.text)) out.push(this.resolve(l)?.path ?? "?"); n.children.forEach(walk); };
+    const walk = (n: MindNode) => {
+      for (const l of findLinks(n.text)) out.push(this.resolve(l)?.path ?? "?");
+      // Note links too, so the 📝 icon fades when its note goes away elsewhere (fix-node-note-edits decision 4)
+      if (n.note) out.push(`📝${this.noteFile(n)?.path ?? "?"}`);
+      n.children.forEach(walk);
+    };
     if (this.root) walk(this.root);
     return out.join("|");
   }
@@ -982,8 +987,12 @@ export class MindmapView extends FileView implements HoverParent {
     // A link form the map would not read back as a note (unusual settings): fall back to a wikilink
     if (!NOTE_LINK.test(` ${link}`)) link = `[[${this.app.metadataCache.fileToLinktext(file, source, true)}|${NOTE_MARK}]]`;
     const at = pathOf(this.root, n);
-    if (!at) return;
-    await this.apply({ type: "setNote", path: at, expect: n.text, note: link });
+    const saved = at ? await this.apply({ type: "setNote", path: at, expect: n.text, note: link }) : false;
+    if (!saved) {
+      // No node points at the empty file this command just made: remove it (fix-node-note-edits decision 3)
+      await this.app.vault.delete(file).catch(() => undefined);
+      return;
+    }
     await this.showNote(file);
   }
 
@@ -996,8 +1005,9 @@ export class MindmapView extends FileView implements HoverParent {
     const at = pathOf(this.root, n);
     if (!at) return;
     const file = this.noteFile(n);
-    await this.apply({ type: "setNote", path: at, expect: n.text, note: null });
-    if (!file) return;
+    // Only once the link is gone: a refused edit must not leave a link to a trashed note (fix-node-note-edits)
+    const saved = await this.apply({ type: "setNote", path: at, expect: n.text, note: null });
+    if (!saved || !file) return;
     const fm = this.app.fileManager as { trashFile?: (f: TFile) => Promise<void> };
     try {
       if (typeof fm.trashFile === "function") await fm.trashFile(file);
@@ -1008,8 +1018,9 @@ export class MindmapView extends FileView implements HoverParent {
   // ── 寫回筆記 ────────────────────────────────────────────────────────────────
 
   /** 套用編輯：在 vault.process 裡以當下最新內容重新定位節點（design.md 決策 5） */
-  private async apply(op: EditOp, thenEdit = false): Promise<void> {
-    if (!this.file) return;
+  /** Returns whether the edit was written (fix-node-note-edits decision 1) */
+  private async apply(op: EditOp, thenEdit = false): Promise<boolean> {
+    if (!this.file) return false;
     let before = "", focus: Path | null = null, reason: string | null = null;
     let sides: Sides | null = null;
     // 第一步：內容（Vault.process，寫入當下重新定位節點）
@@ -1020,8 +1031,8 @@ export class MindmapView extends FileView implements HoverParent {
       sides = sidesAfterEdit(data, op, r);
       return r.text;
     });
-    if (reason === "stale") { new Notice("The note changed in the meantime; this edit was not saved."); return; }
-    if (reason) return;                                   // 做不到的操作（例如沒有兄弟可交換）：不做事
+    if (reason === "stale") { new Notice("The note changed in the meantime; this edit was not saved."); return false; }
+    if (reason) return false;                                  // 做不到的操作（例如沒有兄弟可交換）：不做事
     // 第二步：左右固定清單用 Obsidian 的 frontmatter API 寫（publish-prep 決策 2）
     const next = sides as Sides | null;
     if (next) {
@@ -1045,6 +1056,7 @@ export class MindmapView extends FileView implements HoverParent {
         if (thenEdit) this.startEdit(n, true);
       }
     }
+    return true;
   }
 
   private async undoRedo(kind: "undo" | "redo"): Promise<void> {
@@ -1145,11 +1157,11 @@ export class MindmapView extends FileView implements HoverParent {
       case "toggleFold": return this.toggleFold(n);
       case "rename": return this.startEdit(n, false);
       case "editEdge": return this.startEdgeEdit(n);
-      case "addChild": return this.apply({ type: "addChild", path, expect: n.text, text: "" }, true);
-      case "addSibling": return this.apply({ type: "addSibling", path, expect: n.text, text: "" }, true);
-      case "delete": return this.apply({ type: "delete", path, expect: n.text });
+      case "addChild": await this.apply({ type: "addChild", path, expect: n.text, text: "" }, true); return;
+      case "addSibling": await this.apply({ type: "addSibling", path, expect: n.text, text: "" }, true); return;
+      case "delete": await this.apply({ type: "delete", path, expect: n.text }); return;
       // Moves and indents relative to what the map shows (fix-hidden-node-keys)
-      default: return this.apply({ type: action, path, expect: n.text, skipHidden: !this.showHidden });
+      default: await this.apply({ type: action, path, expect: n.text, skipHidden: !this.showHidden });
     }
   }
 

@@ -125,10 +125,10 @@ describe("node-notes 4.4 Delete note", () => {
     (app.vault as Record<string, unknown>).trash = async (f: { path: string }, system: boolean) => { calls.push(`trash ${f.path} ${system}`); };
     const v = new MindmapView(leaf as never) as unknown as {
       file: unknown; root: unknown;
-      apply(op: unknown): Promise<void>; deleteNote(n: unknown): Promise<void>;
+      apply(op: unknown): Promise<boolean>; deleteNote(n: unknown): Promise<void>;
     };
     v.file = plan;
-    v.apply = async (op: unknown) => { calls.push(`apply ${JSON.stringify(op)}`); };
+    v.apply = async (op: unknown) => { calls.push(`apply ${JSON.stringify(op)}`); return true; };
     return { v, calls };
   }
 
