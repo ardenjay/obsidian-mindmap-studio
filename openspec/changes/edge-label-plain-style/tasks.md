@@ -8,6 +8,11 @@
 - [ ] 2.1 Write failing test: `styles.css` rule for `.mindmap-studio-edge-label rect` has `stroke: none`, the label text uses `var(--text-normal)`, and label hover changes the text fill — verify with `npm test` (fails)
 - [ ] 2.2 Update `styles.css` accordingly — verify with `npm test` (passes)
 
-## 3. Verify
+## 3. Cut the line instead of painting a background
 
-- [ ] 3.1 `npm run deploy`, reload the plugin in Obsidian, and check a labelled line shows plain text cutting the line with no box
+- [ ] 3.1 Write failing tests: `styles.css` label rect is `fill: transparent`; `edgeLabelHoles` returns one `edgeLabelBox` per labelled line and none for unlabelled ones; e2e checks the lines group is masked with one hole per label — verify with `npm test` (fails)
+- [ ] 3.2 Implement `edgeLabelHoles`, the per-view SVG mask on the lines group, and the transparent label rect — verify with `npm test` (passes) and `npm run typecheck`
+
+## 4. Verify
+
+- [ ] 4.1 `npm run deploy`, reload the plugin in Obsidian, and check a labelled line shows plain text cutting the line with no box and no background colour

@@ -16,9 +16,13 @@ layout. Neither is testable: view code needs Obsidian and a canvas to measure te
 
 ## Decisions
 
-1. **Keep the `rect`, make it a borderless mask.** The rect stays as the background that cuts the line
-   (`fill: var(--mm-bg)`, `stroke: none`, no `rx`). Alternative: SVG `paint-order: stroke` halo on the text —
-   rejected, the halo follows glyph outlines and leaves the line visible between letters.
+1. **Cut the line with an SVG mask, paint nothing.** The lines group gets `mask="url(#…)"`: a mask with one
+   large white rect (keep everything) and one black rect per label box (cut there), in user space so it
+   follows pan and zoom. The label's own rect stays only as a transparent hit area for double-click
+   (`fill: transparent`, `stroke: none`). Alternatives: a rect filled with `--mm-bg` — rejected after trying
+   it, it shows as a visible patch wherever the real background differs from `--mm-bg`; a `paint-order:
+   stroke` halo on the text — rejected, it is also a painted colour. The mask id is unique per view so two
+   open maps do not share one.
 2. **Tight padding.** Horizontal padding 3px, vertical 2px (height = font 12 + 4). draw.io's mask hugs the
    text; the old 6px/8px read as a box even without a border.
 3. **Pure helpers in `src/core/layout.ts`.** `edgeLabelBox(mid, textWidth)` returns `{x, y, w, h}` centred
@@ -26,12 +30,14 @@ layout. Neither is testable: view code needs Obsidian and a canvas to measure te
    view only measures text and calls them. Constants live next to the helpers.
 4. **Hover colours the text.** With no border, the hover cue moves to `text { fill: var(--mm-select) }`; the
    hit stroke keeps its existing hover highlight.
-5. **CSS checked by a test.** A unit test reads `styles.css` and asserts the label rect rule has
+5. **Mask boxes from a pure helper.** `edgeLabelHoles(mids)` (label midpoint + text width → `edgeLabelBox`
+   list) keeps the view thin; the e2e run checks the mask exists and has one hole per label.
+6. **CSS checked by a test.** A unit test reads `styles.css` and asserts the label rect rule has
    `stroke: none` and the text uses `--text-normal`, like `source-policy.test.ts` reads sources.
 
 ## Risks / Trade-offs
 
-- [Themes where the view background is not `--mm-bg`] → the mask colour comes from the same variable as
-  the canvas background, so it matches in both light and dark.
+- [Masked hit stroke] → masks do not change SVG hit-testing, and the label's transparent rect covers the
+  cut anyway, so double-clicking the label still opens the editor.
 - [Smaller padding makes the label a smaller double-click target] → the wide invisible hit stroke on the
   line already covers it.
