@@ -5,7 +5,7 @@
  * 節點一讓開目標就換了，預覽會來回跳。
  */
 import type { DropPosition } from "./edit";
-import type { Box } from "./layout";
+import type { Box, Side } from "./layout";
 import type { MindNode } from "./parse";
 
 /** 上 30% → before、下 30% → after、中間 → inside；根節點只能 inside */
@@ -92,4 +92,30 @@ export function findSlot(
   }
   while (k < kids.length && kids[k]!.kind !== "heading") k++;
   return k < kids.length ? { node: kids[k]!, position: "before" } : { node: parent, position: "inside" };
+}
+
+/**
+ * The side a drop pins the dragged node to (pinned-sides decision 5): inside the root, the half the pointer is
+ * on; before or after a first-level node, that node's side; otherwise none. A map that only grows to the right
+ * records no side.
+ */
+export function dropSide(
+  root: MindNode, boxes: Map<MindNode, Box>, slot: { node: MindNode; position: DropPosition } | null,
+  p: { x: number; y: number }, direction: "balanced" | "right",
+): Side | undefined {
+  if (!slot || direction === "right") return undefined;
+  if (slot.node === root && slot.position === "inside") {
+    const rb = boxes.get(root);
+    return rb && p.x < rb.x + rb.w / 2 ? "left" : "right";
+  }
+  if (slot.position !== "inside" && root.children.includes(slot.node)) return boxes.get(slot.node)?.side;
+  return undefined;
+}
+
+/**
+ * What the drag preview is keyed on: a new key means a new drop op and preview. The side is part of it, since
+ * "inside the root" is one target on both halves (fix-drop-side-across-root).
+ */
+export function slotKey(path: number[] | null, position: DropPosition, side: Side | undefined): string {
+  return path ? `${path.join(".")}|${position}|${side ?? ""}` : "";
 }

@@ -6,7 +6,7 @@
  */
 import { FileView, MarkdownView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText, taskPrefix } from "../core/display";
-import { findSlot } from "../core/dropzone";
+import { dropSide, findSlot, slotKey } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { keyToAction, navigate, type Action } from "../core/keymap";
@@ -889,18 +889,12 @@ export class MindmapView extends FileView implements HoverParent {
         dragKind: hit!.kind === "heading" ? "heading" : "list", maxReach: this.gaps.hGap * 3,
       });
       const tPath = t ? pathOf(root, t.node) : null;
-      const key = t && tPath ? `${tPath.join(".")}|${t.position}` : "";
+      // 會成為第一層節點時記下要固定的那一側（pinned-sides 決策 5）; part of the key, so crossing the root's
+      // middle while still "inside the root" recomputes the drop (fix-drop-side-across-root)
+      const side = dropSide(root, origBoxes, t, p, this.settings.direction);
+      const key = t ? slotKey(tPath, t.position, side) : "";
       if (key === current.key) return;
       const ok = !!(t && tPath && srcPath && dropCheck(root, srcPath, tPath, t.position));
-      // 會成為第一層節點時記下要固定的那一側（pinned-sides 決策 5）
-      let side: "left" | "right" | undefined;
-      if (this.settings.direction === "right") side = undefined;           // 只往右：不記左右
-      else if (t && t.node === root && t.position === "inside") {
-        const rb = origBoxes.get(root)!;
-        side = p.x < rb.x + rb.w / 2 ? "left" : "right";
-      } else if (t && t.position !== "inside" && root.children.includes(t.node)) {
-        side = origBoxes.get(t.node)?.side;
-      }
       const op: Extract<EditOp, { type: "drop" }> | null = ok && t && tPath && srcPath
         ? { type: "drop", path: srcPath, expect: hit!.text, target: tPath, targetExpect: t.node.text, position: t.position as DropPosition, side,
             // 其他第一層節點凍結在目前畫面上的那一側（pinned-sides 決策 7）
