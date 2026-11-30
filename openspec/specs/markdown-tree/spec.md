@@ -4,7 +4,9 @@
 Parse a note's Markdown (headings and list items) into the mindmap's node tree, keep unedited content
 byte-for-byte when writing back, follow the note's existing style for new content, and read and write the
 frontmatter list of nodes pinned to the left or right.
+
 ## Requirements
+
 ### Requirement: 標題與清單項目成為節點
 
 系統 SHALL 把筆記中的 ATX 標題（`#`～`######`）與清單項目（`-`、`*`、`+`、數字加 `.` 或 `)`，含待辦框 `[ ]`／`[x]`）剖析為節點。樹根 SHALL 是代表該筆記的虛擬節點，以檔名（不含副檔名）為文字，且 MUST NOT 寫入檔案。
@@ -89,3 +91,14 @@ frontmatter list of nodes pinned to the left or right.
 - **WHEN** 節點文字含 `:` 或 `"`
 - **THEN** 寫入的值仍是合法的 YAML，讀回時得到原本的文字
 
+### Requirement: Hide comment
+A heading or list line ending with the comment `%%mindmap: hide%%` SHALL produce a hidden node. The comment SHALL
+NOT be part of the node's text, and it MAY come before or after an edge-label comment.
+
+#### Scenario: Hidden heading
+- **WHEN** the note has `# 進度 %%mindmap: hide%%`
+- **THEN** the node's text is `進度` and it is hidden
+
+#### Scenario: With an edge label
+- **WHEN** a line is `- a %%edge: why%% %%mindmap: hide%%`
+- **THEN** the node's text is `a`, its edge label is `why`, and it is hidden
