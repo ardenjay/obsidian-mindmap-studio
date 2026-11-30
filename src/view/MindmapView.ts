@@ -13,7 +13,8 @@ import { keyToAction, navigate, type Action } from "../core/keymap";
 import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { LinkSuggest } from "./LinkSuggest";
-import { parse, type MindNode } from "../core/parse";
+import { parse, splitLines, type MindNode } from "../core/parse";
+import { subtreeMarkdown } from "../core/selection";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
@@ -64,6 +65,8 @@ export class MindmapView extends FileView implements HoverParent {
   private zoom = 1;
   private centered = false;
   private input: HTMLInputElement | null = null;
+  /** Hidden, selectable copy of the selected node's Markdown: the page selection others read (node-selection-text) */
+  private selText: HTMLElement | null = null;
   private measureCtx = document.createElement("canvas").getContext("2d")!;
 
   private settings: Settings = DEFAULT_SETTINGS;
@@ -143,6 +146,7 @@ export class MindmapView extends FileView implements HoverParent {
     this.stage = document.createElementNS(SVG_NS, "g");
     this.svg.appendChild(this.stage);
     el.appendChild(this.svg);
+    this.selText = el.createDiv({ cls: "mindmap-studio-seltext", attr: { "aria-hidden": "true" } });
 
     this.registerDomEvent(el, "keydown", e => this.onKey(e));
     // registerDomEvent 只收 HTMLElement；SVG 的事件自己掛，並登記在卸載時拿掉
@@ -179,6 +183,8 @@ export class MindmapView extends FileView implements HoverParent {
     this.collapsed = carryOver(foldKeys, this.root);
     this.selected = [...carryOver(selKeys, this.root)][0] ?? null;
     this.render();
+    // Only re-select if the page selection is still ours: the note may be changing in an editor that has it
+    this.syncSelectionText(this.ownsPageSelection());
   }
 
   private keysOf(nodes: Set<MindNode>): Set<string> {
@@ -489,6 +495,30 @@ export class MindmapView extends FileView implements HoverParent {
       el.toggleClass("is-selected", (el as unknown as { _node: MindNode })._node === n);
     }
     this.contentEl.focus();
+    // After focusing, so the focus change cannot collapse the new selection (node-selection-text decision 3)
+    this.syncSelectionText(true);
+  }
+
+  /** Whether the page's text selection currently sits in this view's hidden selection text */
+  private ownsPageSelection(): boolean {
+    const anchor = this.selText?.ownerDocument.getSelection()?.anchorNode;
+    return !!anchor && !!this.selText?.contains(anchor);
+  }
+
+  /**
+   * Put the selected node's subtree Markdown in the hidden text and, when `take`, make it the page's
+   * selection, so Claudian and copy see it. An open node or label editor keeps its own selection.
+   */
+  private syncSelectionText(take: boolean): void {
+    const el = this.selText;
+    if (!el || this.input) return;
+    const owned = this.ownsPageSelection();
+    const md = this.selected && this.root ? subtreeMarkdown(splitLines(this.text), this.selected) : "";
+    el.setText(md);
+    const sel = el.ownerDocument.getSelection();
+    if (!sel) return;
+    if (md && take) sel.selectAllChildren(el);
+    else if (!md && owned) sel.removeAllRanges();
   }
 
   private toggleFold(n: MindNode): void {
@@ -523,6 +553,7 @@ export class MindmapView extends FileView implements HoverParent {
       input.remove();
       this.input = null;
       this.contentEl.focus();
+      this.syncSelectionText(true);   // the editor's selection went with it; the node's takes over again
       const path = this.root && pathOf(this.root, n);
       if (!path) return;
       const value = input.value.trim();
@@ -567,6 +598,7 @@ export class MindmapView extends FileView implements HoverParent {
       input.remove();
       this.input = null;
       this.contentEl.focus();
+      this.syncSelectionText(true);   // the editor's selection went with it; the node's takes over again
       const path = this.root && pathOf(this.root, n);
       if (!path || !commit || input.value.trim() === current) return;
       await this.apply({ type: "setEdge", path, expect: n.text, label: input.value });

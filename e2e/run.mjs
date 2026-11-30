@@ -164,6 +164,31 @@ try {
   check("待辦節點顯示 ☐", (await node("第一週").count()) === 1);
   await page.screenshot({ path: join(SHOTS, "1-open.png") });
 
+  // node-selection-text: a selected node is the page's text selection of its subtree, inside the view
+  const pageSel = () => page.evaluate(() => {
+    const s = document.getSelection(), view = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0].view;
+    return { text: s?.toString() ?? "", inside: !!s?.anchorNode && view.containerEl.contains(s.anchorNode) };
+  });
+  await node("需求").click();
+  await sleep(100);
+  let sel = await pageSel();
+  check("node-selection-text: clicking a node selects its subtree Markdown inside the view",
+    sel.text === "- 需求\n  - 訪談" && sel.inside, JSON.stringify(sel));
+  await page.keyboard.press("ArrowDown");
+  await sleep(100);
+  sel = await pageSel();
+  check("node-selection-text: moving the selection with the keyboard updates the text", sel.text === "- 設計" && sel.inside, JSON.stringify(sel));
+  const emptyBox = await page.locator(".mindmap-studio-svg").boundingBox();
+  await page.mouse.click(emptyBox.x + 8, emptyBox.y + 8);
+  await sleep(100);
+  check("node-selection-text: clicking empty space clears the selection", (await pageSel()).text === "");
+  await node("訪談").dblclick();
+  await sleep(100);
+  check("node-selection-text: the node editor keeps its own selection",
+    await page.evaluate(() => { const i = document.querySelector(".mindmap-studio-input"); return !!i && i.selectionEnd > i.selectionStart; }));
+  await page.keyboard.press("Escape");
+  await sleep(100);
+
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();
   await page.keyboard.press("F2");
