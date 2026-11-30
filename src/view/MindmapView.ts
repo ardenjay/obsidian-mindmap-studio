@@ -4,7 +4,7 @@
  * 這一層刻意保持薄：剖析（parse）、編輯（applyEdit）、版面（layout）、按鍵（keyToAction）、
  * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
  */
-import { ItemView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { FileView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText, taskPrefix } from "../core/display";
 import { findSlot } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
@@ -37,9 +37,15 @@ export const HOVER_SOURCE = "mindmap-studio";
 
 let maskSeq = 0;
 
-export class MindmapView extends ItemView implements HoverParent {
+/**
+ * A file view of its note (mindmap-file-view): Obsidian treats the tab as that note, so the active file,
+ * file menu, rename and delete follow it. Not a TextFileView: writes go through vault.process so
+ * untouched lines stay byte-identical (design decision 1).
+ */
+export class MindmapView extends FileView implements HoverParent {
   hoverPopover: HoverPopover | null = null;
-  private file: TFile | null = null;
+  /** A map always shows a note; deleting the note closes the tab */
+  allowNoFile = false;
   /** 最近一次讀到的筆記原文：拖曳預覽用它跑 applyEdit */
   private text = "";
   /** frontmatter 記錄的第一層左右固定（pinned-sides） */
@@ -95,21 +101,35 @@ export class MindmapView extends ItemView implements HoverParent {
   getDisplayText(): string { return this.file ? `Mindmap: ${this.file.basename}` : "Mindmap"; }
   getIcon(): string { return "git-fork"; }
 
-  getState(): Record<string, unknown> { return { file: this.file?.path }; }
-
+  /** FileView resolves `state.file` and swaps notes via onUnloadFile / onLoadFile (mindmap-file-view decision 3) */
   async setState(state: ViewState, result: ViewStateResult): Promise<void> {
-    const f = state.file ? this.app.vault.getAbstractFileByPath(state.file) : null;
     const prev = this.file;
-    this.file = f instanceof TFile ? f : null;
+    await super.setState(state, result);
     // Same view type, different note: tell Obsidian to record Back/Forward history (it skips popstate itself)
     if (prev && this.file && prev !== this.file) result.history = true;
+    if (state.subpath) this.reveal(state.subpath);
+  }
+
+  /** A new note: start from a clean map (no undo history, folds or selection carried over) */
+  async onLoadFile(_file: TFile): Promise<void> {
     this.history.clear();
     this.collapsed.clear();
     this.selected = null;
     this.centered = false;
+    this.root = null;
     await this.reload();
-    if (state.subpath) this.reveal(state.subpath);
-    await super.setState(state, result);
+  }
+
+  async onUnloadFile(_file: TFile): Promise<void> {
+    this.root = null;
+    this.stage?.empty();
+  }
+
+  /** FileView tracks the new path and tab title; the root shows the note's name, so it follows too */
+  async onRename(file: TFile): Promise<void> {
+    await super.onRename(file);
+    if (this.root) this.root.text = file.basename;
+    this.render();
   }
 
   async onOpen(): Promise<void> {
@@ -140,10 +160,7 @@ export class MindmapView extends ItemView implements HoverParent {
       const sig = this.linkSignature();
       if (sig !== this.linkSig) this.render();
     }));
-    this.registerEvent(this.app.vault.on("delete", f => { if (f === this.file) this.leaf.detach(); }));
-    this.registerEvent(this.app.vault.on("rename", f => {
-      if (f === this.file) { this.root && (this.root.text = this.file.basename); this.render(); }
-    }));
+    // Rename and delete of the note itself are handled by FileView (onRename; allowNoFile = false closes the tab)
   }
 
   async onClose(): Promise<void> { this.input?.remove(); }
@@ -221,7 +238,7 @@ export class MindmapView extends ItemView implements HoverParent {
   }
 
   private render(): void {
-    if (!this.root) return;
+    if (!this.root || !this.stage) return;
     this.linkSig = this.linkSignature();
     this.boxes = this.draw(this.root, n => this.collapsed.has(n), {});
   }

@@ -129,6 +129,35 @@ try {
   check("show-version: settings tab ends with the version and build commit",
     ver.name === "Version" && new RegExp(`^${ver.version.replace(/\./g, "\\.")} \\(([0-9a-f]{7,}(-dirty)?|unknown)\\)$`).test(ver.desc ?? ""), JSON.stringify(ver));
   check("同一篇再執行一次指令，不會多開一個心智圖", await page.evaluate(() => window.app.workspace.getLeavesOfType("mindmap-studio-view").length) === 1);
+
+  // mindmap-file-view: the map tab is a file view of its note
+  check("mindmap-file-view: with the map focused, the active file is the note", await page.evaluate(n => {
+    const leaf = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+    return window.app.workspace.getActiveFile()?.path === n;
+  }, NOTE));
+  const fv = await page.evaluate(async () => {
+    const app = window.app, ws = app.workspace;
+    const main = ws.getLeavesOfType("mindmap-studio-view")[0];
+    const f = await app.vault.create("fv-before.md", "- a\n");
+    const leaf = ws.getLeaf("tab");
+    await leaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: f.path } });
+    await new Promise(r => setTimeout(r, 300));
+    await app.fileManager.renameFile(f, "fv-after.md");
+    await new Promise(r => setTimeout(r, 300));
+    const renamed = { open: ws.getLeavesOfType("mindmap-studio-view").includes(leaf), title: leaf.getDisplayText(),
+      root: leaf.view.containerEl.querySelector(".mindmap-studio-node.is-root text")?.textContent };
+    await app.vault.delete(app.vault.getAbstractFileByPath("fv-after.md"));
+    await new Promise(r => setTimeout(r, 300));
+    const closed = !ws.getLeavesOfType("mindmap-studio-view").includes(leaf);
+    if (!closed) leaf.detach();
+    ws.setActiveLeaf(main, { focus: true });
+    return { renamed, closed };
+  });
+  check("mindmap-file-view: renaming the note keeps the map and updates title and root",
+    fv.renamed.open && fv.renamed.title === "Mindmap: fv-after" && fv.renamed.root === "fv-after", JSON.stringify(fv.renamed));
+  check("mindmap-file-view: deleting the note closes the map", fv.closed);
+  await sleep(300);
   await sleep(500);
   check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);
   check("根節點顯示檔名", (await page.locator(".mindmap-studio-node.is-root text").textContent()) === "測試");
