@@ -4,7 +4,7 @@
  * 這一層刻意保持薄：剖析（parse）、編輯（applyEdit）、版面（layout）、按鍵（keyToAction）、
  * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
  */
-import { FileView, MarkdownView, Menu, Notice, Scope, TFile, finishRenderMath, loadMathJax, normalizePath, renderMath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { FileView, MarkdownView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText, taskPrefix } from "../core/display";
 import { dropSide, findSlot, slotKey } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
@@ -16,6 +16,7 @@ import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/lin
 import { findMath, mathSize } from "../core/math";
 import { FOOTNOTE_SCALE, findFootnotes, footnoteDefs } from "../core/footnotes";
 import { LinkSuggest } from "./LinkSuggest";
+import { MathRenderer } from "./MathRenderer";
 import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
 import { parse, splitLines, type MindNode } from "../core/parse";
 import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
@@ -23,7 +24,7 @@ import { flashLines } from "./flash-effects";
 import type { EditorView } from "@codemirror/view";
 import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
 import { previewDrop, withPlaceholder } from "../core/preview";
-import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier } from "../core/appearance";
+import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier, type TierStyle } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
 import { carryOver, keyOf, pathOf, shownAncestor } from "../core/state";
 
@@ -33,8 +34,6 @@ export const VIEW_TYPE = "mindmap-studio-view";
 interface LabelPiece { text: string; link?: number; footnote?: string; math?: { el: HTMLElement; w: number; h: number } }
 /** Space above and below a formula taller than the node's text (node-math decision 5) */
 const MATH_PAD_Y = 8;
-/** Font size formulas are measured at; sizes are stored in em (node-math decision 3) */
-const MATH_REF_PX = 100;
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -274,17 +273,16 @@ export class MindmapView extends FileView implements HoverParent {
 
   private measure(n: MindNode): { w: number; h: number } {
     if (n === this.placeholder) return PLACEHOLDER;
-    const t = this.tiers[this.tierOf(n)];
-    this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
+    const t = this.tiers[this.tierOf(n)], font = this.nodeFont(t);
     const badge = (findLinks(n.text).length ? this.badgeWidth(t.size) : 0) + (n.note ? this.badgeWidth(t.size) : 0);
     const pieces = this.labelPieces(n, t.size);
     if (!pieces) {
       const textW = findFootnotes(n.text).length
-        ? labelSegments(n.text).reduce((sum, seg) => sum + this.runWidth(seg), this.measureCtx.measureText(taskPrefix(n.task)).width)
-        : this.measureCtx.measureText(this.label(n)).width;
+        ? labelSegments(n.text).reduce((sum, seg) => sum + this.runWidth(seg, font), this.textWidth(taskPrefix(n.task), font))
+        : this.textWidth(this.label(n), font);
       return { w: Math.ceil(textW) + badge + t.padX * 2, h: t.h };
     }
-    const textW = (p: LabelPiece) => (p.math ? p.math.w : this.runWidth(p));
+    const textW = (p: LabelPiece) => (p.math ? p.math.w : this.runWidth(p, font));
     const tallest = Math.max(0, ...pieces.map(p => p.math?.h ?? 0));
     return {
       w: Math.ceil(pieces.reduce((sum, p) => sum + textW(p), 0)) + badge + t.padX * 2,
@@ -295,9 +293,23 @@ export class MindmapView extends FileView implements HoverParent {
   /** Footnote text by label, from the note's "[^label]: …" lines (node-footnotes decision 2) */
   private footnotes = new Map<string, string>();
 
-  /** Width of a label run at measureCtx's font; a footnote reference is drawn smaller (node-footnotes decision 5) */
-  private runWidth(seg: { text: string; footnote?: string }): number {
-    const w = this.measureCtx.measureText(seg.text).width;
+  /** CSS font for text of a size and weight in the view's interface font (extract-math-renderer decision 2) */
+  private font(size: number, weight: number | string = 400): string {
+    return `${weight} ${size}px ${getComputedStyle(this.contentEl).fontFamily}`;
+  }
+  private nodeFont(t: TierStyle): string { return this.font(t.size, t.weight); }
+
+  /** The font measureCtx was last given by textWidth; reading ctx.font back gives a normalised string */
+  private measuredFont = "";
+  /** Width of text in a font; every caller names its font, so none depends on what was measured before */
+  private textWidth(text: string, font: string): number {
+    if (font !== this.measuredFont) { this.measureCtx.font = font; this.measuredFont = font; }
+    return this.measureCtx.measureText(text).width;
+  }
+
+  /** Width of a label run in the label's font; a footnote reference is drawn smaller (node-footnotes decision 5) */
+  private runWidth(seg: { text: string; footnote?: string }, font: string): number {
+    const w = this.textWidth(seg.text, font);
     return seg.footnote === undefined ? w : w * FOOTNOTE_SCALE;
   }
 
@@ -322,65 +334,8 @@ export class MindmapView extends FileView implements HoverParent {
     text.appendChild(span);
   }
 
-  /** MathJax is loaded for this view (node-math decision 7); until then formulas are drawn as raw text */
-  private mathReady = false;
-  private mathLoading = false;
-  /** Rendered formulas by TeX source, with their size in em once measured; null when the source fails */
-  private mathCache = new Map<string, { el: HTMLElement; em: { w: number; h: number } | null } | null>();
-  /** Formulas rendered but not measured yet (decision 3) */
-  private mathQueue: string[] = [];
-  private mathFlushing: Promise<void> | null = null;
-
-  /** The rendered, measured formula; null while MathJax loads, before it is measured, or when it fails */
-  private formula(src: string): { el: HTMLElement; em: { w: number; h: number } } | null {
-    if (!this.mathReady) {
-      if (!this.mathLoading) {
-        this.mathLoading = true;
-        loadMathJax().then(() => { this.mathReady = true; this.render(); }, () => undefined);
-      }
-      return null;
-    }
-    let f = this.mathCache.get(src);
-    if (f === undefined) {
-      try {
-        f = { el: renderMath(src, false), em: null };
-        this.mathQueue.push(src);
-      } catch {
-        f = null;
-      }
-      this.mathCache.set(src, f);
-    }
-    return f?.em ? { el: f.el, em: f.em } : null;
-  }
-
-  /** Measure the queued formulas once MathJax's stylesheet and fonts are in, then redraw (decision 3) */
-  private flushMath(): Promise<void> {
-    if (!this.mathQueue.length) return Promise.resolve();
-    return this.mathFlushing ??= (async () => {
-      await finishRenderMath().catch(() => undefined);
-      await (document as { fonts?: { ready: Promise<unknown> } }).fonts?.ready;
-      const queue = this.mathQueue.splice(0);
-      for (const src of queue) {
-        const f = this.mathCache.get(src);
-        if (!f) continue;
-        f.em = this.measureFormula(f.el);
-        if (!f.em) this.mathCache.set(src, null);
-      }
-      this.mathFlushing = null;
-      this.render();
-    })();
-  }
-
-  /** A formula's size in em, read from a hidden copy at the reference size; null when it is empty */
-  private measureFormula(el: HTMLElement): { w: number; h: number } | null {
-    const host = this.mathHost ??= this.contentEl.createDiv({ cls: "mindmap-studio-math-measure" });
-    const box = host.createDiv({ cls: "mindmap-studio-math-box" });
-    box.appendChild(el.cloneNode(true));
-    const r = box.getBoundingClientRect();
-    box.remove();
-    return r.width > 0 && r.height > 0 ? { w: r.width / MATH_REF_PX, h: r.height / MATH_REF_PX } : null;
-  }
-  private mathHost: HTMLElement | null = null;
+  /** Formulas in labels, drawn with Obsidian's MathJax (extract-math-renderer decision 1) */
+  private math = new MathRenderer(() => this.contentEl, () => this.render());
 
   /** The label as text runs and rendered formulas; null when it has no formula to draw (node-math decision 4) */
   private labelPieces(n: MindNode, size: number): LabelPiece[] | null {
@@ -391,7 +346,7 @@ export class MindmapView extends FileView implements HoverParent {
     let any = false;
     for (const seg of labelSegments(n.text)) {
       if (seg.math === undefined) { out.push({ text: seg.text, link: seg.link, footnote: seg.footnote }); continue; }
-      const f = this.formula(seg.math);
+      const f = this.math.get(seg.math);
       if (f) { out.push({ text: seg.text, math: { el: f.el, ...mathSize(f.em, size) } }); any = true; }
       else out.push({ text: seg.text });
     }
@@ -537,7 +492,7 @@ export class MindmapView extends FileView implements HoverParent {
       if (n.callout && n.kind !== "root") callouts.appendChild(this.drawCallout(n, b));
     }
     this.maskEdges(edges, edgeLabelHoles(labelled), edgeMaskRegion([...boxes.values()]));
-    void this.flushMath();
+    void this.math.flush();
     return boxes;
   }
 
@@ -570,8 +525,7 @@ export class MindmapView extends FileView implements HoverParent {
 
   /** Width of a label's text at the label font */
   private edgeTextWidth(label: string): number {
-    this.measureCtx.font = `${EDGE_FONT}px ${getComputedStyle(this.contentEl).fontFamily}`;
-    return Math.ceil(this.measureCtx.measureText(label).width);
+    return Math.ceil(this.textWidth(label, this.font(EDGE_FONT)));
   }
 
   private drawEdgeLabel(c: MindNode, label: string, mid: { x: number; y: number }): SVGGElement {
@@ -594,8 +548,7 @@ export class MindmapView extends FileView implements HoverParent {
   /** Size of n's callout box at the callout font */
   private calloutSizeOf(text: string): { w: number; h: number } {
     const s = fontScale(this.settings.fontSize);
-    this.measureCtx.font = `${CALLOUT_FONT * s}px ${getComputedStyle(this.contentEl).fontFamily}`;
-    return calloutSize(Math.ceil(this.measureCtx.measureText(text).width), s);
+    return calloutSize(Math.ceil(this.textWidth(text, this.font(CALLOUT_FONT * s))), s);
   }
 
   /** Where n's callout sits now: its stored offset, or above the node when it has not been moved */
@@ -640,11 +593,9 @@ export class MindmapView extends FileView implements HoverParent {
     return g;
   }
 
-  /**
-   * A label with formulas: text runs and math laid out left to right, vertically centred (node-math decision 4).
-   * measureCtx must hold the node's font.
-   */
-  private drawPieces(pieces: LabelPiece[], links: Link[], x0: number, h: number, fontPx: number): SVGElement[] {
+  /** A label with formulas: text runs and math laid out left to right, vertically centred (node-math decision 4) */
+  private drawPieces(pieces: LabelPiece[], links: Link[], x0: number, h: number, t: TierStyle): SVGElement[] {
+    const font = this.nodeFont(t);
     const out: SVGElement[] = [];
     let x = x0;
     for (const p of pieces) {
@@ -657,7 +608,7 @@ export class MindmapView extends FileView implements HoverParent {
         fo.setAttribute("height", String(Math.ceil(p.math.h)));
         const box = document.createElementNS(XHTML_NS, "div") as HTMLDivElement;
         box.addClass("mindmap-studio-math-box");
-        box.setCssProps({ "font-size": `${fontPx}px` });
+        box.setCssProps({ "font-size": `${t.size}px` });
         box.appendChild(p.math.el.cloneNode(true));
         fo.appendChild(box);
         out.push(fo);
@@ -672,7 +623,7 @@ export class MindmapView extends FileView implements HoverParent {
       text.addClass("mm-label-run");
       this.appendRun(text, p, links);
       out.push(text);
-      x += this.runWidth(p);
+      x += this.runWidth(p, font);
     }
     return out;
   }
@@ -698,8 +649,7 @@ export class MindmapView extends FileView implements HoverParent {
     const links = findLinks(n.text);
     const pieces = this.labelPieces(n, t.size);
     if (pieces) {
-      this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
-      g.append(rect, ...this.drawPieces(pieces, links, t.padX, b.h, t.size));
+      g.append(rect, ...this.drawPieces(pieces, links, t.padX, b.h, t));
     } else if (!links.length && !findFootnotes(n.text).length) text.textContent = this.label(n);
     else {
       const box = taskPrefix(n.task);

@@ -69,61 +69,90 @@ describe("node-math 2.1 labelSegments with math", () => {
   });
 });
 
-describe("node-math 3.1 the view measures and draws math", () => {
-  async function setup(text: string) {
+describe("extract-math-renderer 1.1 MathRenderer", () => {
+  async function setup() {
     const stub = await import("./obsidian-stub");
-    const { MindmapView } = await import("../src/view/MindmapView");
-    const leaf = stub.makeLeaf([stub.makeFile("Plan.md")]);
-    const v = new MindmapView(leaf as never) as unknown as {
-      measureCtx: unknown; tiers: Record<string, { size: number; padX: number; h: number }>;
-      measure(n: unknown): { w: number; h: number }; render(): void;
-      measureFormula(el: unknown): { w: number; h: number } | null; flushMath(): Promise<void>;
-    };
-    v.measureCtx = { font: "", measureText: (s: string) => ({ width: [...s].length * 10 }) };
-    v.measureFormula = () => stub.mathStub.size;
-    let renders = 0;
-    v.render = () => { renders++; };
-    const n = parse(text + "\n", "Plan").root.children[0];
-    /** MathJax loads, the formula renders, then gets measured: what a first draw and its follow-ups do */
-    const settle = async () => { v.measure(n); await stub.mathStub.load; await Promise.resolve(); v.measure(n); await v.flushMath(); };
-    return { v, n, stub, t: v.tiers.deep!, renders: () => renders, settle };
+    const { MathRenderer } = await import("../src/view/MathRenderer");
+    let changes = 0;
+    const r = new MathRenderer(() => ({}) as never, () => { changes++; });
+    (r as unknown as { measure(el: unknown): unknown }).measure = () => stub.mathStub.size;
+    /** What a first draw and its follow-ups do: load, render, measure */
+    const settle = async (src: string) => { r.get(src); await stub.mathStub.load; await Promise.resolve(); r.get(src); await r.flush(); };
+    return { r, stub, changes: () => changes, settle };
   }
 
-  it("shows raw text until MathJax loads and the formula is measured, then redraws", async () => {
-    const { v, n, stub, t, renders } = await setup("- a $x$");
+  it("is null until MathJax loads, loads once, and reports the load", async () => {
+    const { r, stub, changes } = await setup();
     let done!: () => void;
-    stub.mathStub.load = new Promise<void>(r => { done = r; });
-    const loads = stub.mathStub.loads, finished = stub.mathStub.finished;
-    stub.mathStub.size = { w: 2, h: 1 };
-    expect(v.measure(n).w).toBe(50 + t.padX * 2);       // "a $x$" as text
-    v.measure(n);
+    stub.mathStub.load = new Promise<void>(res => { done = res; });
+    const loads = stub.mathStub.loads;
+    expect(r.get("x")).toBeNull();
+    r.get("y");
     expect(stub.mathStub.loads - loads).toBe(1);
     done();
     await stub.mathStub.load;
     await Promise.resolve();
-    expect(renders()).toBe(1);
-    expect(v.measure(n).w).toBe(50 + t.padX * 2);       // rendered, not measured yet
-    await v.flushMath();
+    expect(changes()).toBe(1);
+  });
+
+  it("is null until flushed; a flush calls finishRenderMath once, measures in em and reports it", async () => {
+    const { r, stub, changes } = await setup();
+    r.get("x");
+    await stub.mathStub.load; await Promise.resolve();
+    stub.mathStub.size = { w: 2, h: 1 };
+    expect(r.get("x")).toBeNull();
+    const finished = stub.mathStub.finished, before = changes();
+    await Promise.all([r.flush(), r.flush()]);
     expect(stub.mathStub.finished - finished).toBe(1);
-    expect(renders()).toBe(2);
-    expect(v.measure(n).w).toBe(Math.ceil(20 + 2 * t.size) + t.padX * 2);   // "a " + 2em of math
+    expect(changes() - before).toBe(1);
+    expect(r.get("x")?.em).toEqual({ w: 2, h: 1 });
+  });
+
+  it("an empty queue flushes at once without redrawing", async () => {
+    const { r, stub, changes } = await setup();
+    const finished = stub.mathStub.finished, before = changes();
+    await r.flush();
+    expect([stub.mathStub.finished - finished, changes() - before]).toEqual([0, 0]);
+  });
+
+  it("a source that fails to render, or measures empty, stays null", async () => {
+    const { r, stub, settle } = await setup();
+    await settle("bad!");
+    expect(r.get("bad!")).toBeNull();
+    stub.mathStub.size = null;
+    await settle("y");
+    stub.mathStub.size = { w: 2, h: 1 };
+    expect(r.get("y")).toBeNull();
+  });
+});
+
+describe("node-math 3.1 the view measures labels with math", () => {
+  async function setup(text: string, formula: { w: number; h: number } | null) {
+    const stub = await import("./obsidian-stub");
+    const { MindmapView } = await import("../src/view/MindmapView");
+    const v = new MindmapView(stub.makeLeaf([stub.makeFile("Plan.md")]) as never) as unknown as {
+      measureCtx: unknown; tiers: Record<string, { size: number; padX: number; h: number }>;
+      measure(n: unknown): { w: number; h: number };
+      math: { get(src: string): unknown; flush(): Promise<void> };
+    };
+    v.measureCtx = { font: "", measureText: (s: string) => ({ width: [...s].length * 10 }) };
+    v.math = { get: () => (formula ? { el: {}, em: formula } : null), flush: async () => {} };
+    return { v, n: parse(text + "\n", "Plan").root.children[0], t: v.tiers.deep! };
+  }
+
+  it("a measured formula counts its width in the node's font size", async () => {
+    const { v, n, t } = await setup("- a $x$", { w: 2, h: 1 });
+    expect(v.measure(n).w).toBe(Math.ceil(20 + 2 * t.size) + t.padX * 2);
   });
 
   it("a tall formula makes the node taller", async () => {
-    const { v, n, stub, t, settle } = await setup("- $x^{2}$");
-    stub.mathStub.size = { w: 1, h: 4 };
-    await settle();
+    const { v, n, t } = await setup("- $x^{2}$", { w: 1, h: 4 });
     expect(v.measure(n).h).toBe(Math.max(t.h, Math.ceil(4 * t.size) + 8));
   });
 
-  it("a formula that fails to render or measures empty is shown as its raw text", async () => {
-    const bad = await setup("- a $bad!$");
-    await bad.settle();
-    expect(bad.v.measure(bad.n).w).toBe(80 + bad.t.padX * 2);
-    const empty = await setup("- a $y$");
-    empty.stub.mathStub.size = null;
-    await empty.settle();
-    expect(empty.v.measure(empty.n).w).toBe(50 + empty.t.padX * 2);
+  it("without a measured formula the raw text is measured", async () => {
+    const { v, n, t } = await setup("- a $x$", null);
+    expect(v.measure(n)).toEqual({ w: 50 + t.padX * 2, h: t.h });
   });
 
   it("math takes the tier text colour", () => {
@@ -131,5 +160,21 @@ describe("node-math 3.1 the view measures and draws math", () => {
     expect(css).toMatch(/\.mindmap-studio-node\.is-deep \.mindmap-studio-math\s*\{[^}]*color:\s*var\(--mm-deep-text\)/);
     expect(css).toMatch(/\.mindmap-studio-node\.is-root-tier \.mindmap-studio-math\s*\{[^}]*color:\s*var\(--mm-root-text\)/);
     expect(css).toMatch(/\.mindmap-studio-node\.is-d1 \.mindmap-studio-math\s*\{[^}]*color:\s*var\(--mm-d1-text\)/);
+  });
+});
+
+describe("extract-math-renderer 2.1 text is measured in the font it is given", () => {
+  it("textWidth uses its font, whatever was measured before", async () => {
+    const stub = await import("./obsidian-stub");
+    const { MindmapView } = await import("../src/view/MindmapView");
+    const v = new MindmapView(stub.makeLeaf([stub.makeFile("Plan.md")]) as never) as unknown as {
+      measureCtx: { font: string }; textWidth(text: string, font: string): number; edgeTextWidth(label: string): number;
+    };
+    // Width = characters × the px size in the current font
+    const ctx = { font: "", measureText: (s: string) => ({ width: [...s].length * parseFloat(/(\d+(?:\.\d+)?)px/.exec(ctx.font)![1]!) }) };
+    v.measureCtx = ctx;
+    v.edgeTextWidth("label");
+    expect(v.textWidth("ab", "600 20px sans")).toBe(40);
+    expect(v.textWidth("ab", "400 10px sans")).toBe(20);
   });
 });
