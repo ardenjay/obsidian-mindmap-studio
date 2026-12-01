@@ -18,7 +18,7 @@ import { FOOTNOTE_SCALE, findFootnotes, footnoteDefs } from "../core/footnotes";
 import { LinkSuggest } from "./LinkSuggest";
 import { MathRenderer } from "./MathRenderer";
 import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
-import { parse, splitLines, type MindNode } from "../core/parse";
+import { offMap, parse, splitLines, type MindNode } from "../core/parse";
 import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
 import { flashLines } from "./flash-effects";
 import type { EditorView } from "@codemirror/view";
@@ -272,7 +272,7 @@ export class MindmapView extends FileView implements HoverParent {
   /** Hidden nodes and everything under them, in the tree being drawn */
   private faded = new Set<MindNode>();
   /** Left out of the map right now (hide-nodes decision 3) */
-  private isHiddenNow = (n: MindNode): boolean => n.hidden && !this.showHidden;
+  private isHiddenNow = (n: MindNode): boolean => offMap(n) && !this.showHidden;
   /** Children the map shows */
   private shownChildren(n: MindNode): MindNode[] { return n.children.filter(c => !this.isHiddenNow(c)); }
 
@@ -409,7 +409,7 @@ export class MindmapView extends FileView implements HoverParent {
     const walk = (n: MindNode, d: number, hidden: boolean) => {
       this.depth.set(n, d);
       if (hidden) this.faded.add(n);
-      n.children.forEach(c => walk(c, d + 1, hidden || c.hidden));
+      n.children.forEach(c => walk(c, d + 1, hidden || offMap(c)));
     };
     walk(root, 0, false);
     // 只往右：所有第一層都放右邊，不讀 frontmatter 的固定（settings 決策 4）
@@ -855,8 +855,11 @@ export class MindmapView extends FileView implements HoverParent {
             .onClick(() => void this.apply({ type: "setCallout", path, expect: n.text, callout: null })));
         }
         menu.addSeparator();
-        menu.addItem(i => i.setTitle(n.hidden ? "Show in mindmap" : "Hide from mindmap").setIcon(n.hidden ? "eye" : "eye-off")
-          .onClick(() => void this.apply({ type: "setHidden", path, expect: n.text, hidden: !n.hidden })));
+        // A code-line note is off the map by its text, not a comment (skip-code-line-notes decision 3)
+        if (!n.skipped) {
+          menu.addItem(i => i.setTitle(n.hidden ? "Show in mindmap" : "Hide from mindmap").setIcon(n.hidden ? "eye" : "eye-off")
+            .onClick(() => void this.apply({ type: "setHidden", path, expect: n.text, hidden: !n.hidden })));
+        }
         menu.addSeparator();
       }
     }

@@ -4,7 +4,7 @@
  * 只對原文打補丁，不重新序列化整棵樹（design.md 決策 2）：沒被操作影響的行逐字不變。
  * 每個操作都帶「節點路徑＋預期文字」，在當下的原文裡找不回同一個節點就拒絕（決策 5）。
  */
-import { calloutMark, content, HIDE_MARK, parse, type Callout, type MindNode, type ParsedNote } from "./parse";
+import { calloutMark, content, HIDE_MARK, offMap, parse, type Callout, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
 import { readSides, setSides, type Sides } from "./sides";
 import type { Side } from "./layout";
@@ -144,8 +144,9 @@ function pastHidden(note: ParsedNote, path: Path, type: "moveUp" | "moveDown" | 
   const parent = nodeAt(note.root, parentPath)!;
   const step = type === "moveDown" ? 1 : -1;
   let j = path[path.length - 1]! + step;
-  if (!parent.children[j]?.hidden) return null;
-  while (parent.children[j]?.hidden) j += step;
+  const off = (k: number) => { const c = parent.children[k]; return !!c && offMap(c); };
+  if (!off(j)) return null;
+  while (off(j)) j += step;
   if (!parent.children[j]) return fail("invalid");
   const position: DropPosition = type === "moveUp" ? "before" : type === "moveDown" ? "after" : "inside";
   return dropInto(note, path, [...parentPath, j], position);

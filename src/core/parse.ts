@@ -22,6 +22,8 @@ export interface MindNode {
   edge: string | null;
   /** Left out of the mindmap with its subtree (hide-nodes): a trailing `%%mindmap: hide%%` comment, peeled off `text` */
   hidden: boolean;
+  /** A list item explaining a code line ("Line 4: …"), left out of the map like a hidden node (skip-code-line-notes) */
+  skipped: boolean;
   /** Speech-bubble note beside the node (callouts): a trailing `%%callout[ dx=… dy=…]: …%%` comment; null when absent */
   callout: Callout | null;
   /** The node's separate note (node-notes): the trailing `[[…|📝]]` / `[📝](…)` link as written; null when absent */
@@ -85,7 +87,7 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, edge: null, hidden: false, callout: null, note: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, hidden: false, skipped: false, callout: null, note: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
 
@@ -127,9 +129,16 @@ function split(n: MindNode, line: string, tail: string): void {
     break;
   }
   n.text = text;
+  n.skipped = n.kind === "list" && CODE_LINE_NOTE.test(text);
   n.prefix = line.slice(0, start);
   n.suffix = line.slice(start + text.length);
 }
+
+/** "Line 4：…" or "Line 12: …": a list item about a line of code (skip-code-line-notes decision 1) */
+const CODE_LINE_NOTE = /^Line \d+\s*[:：]/;
+
+/** Whether the map leaves n out with its subtree: hidden by its comment, or a code-line note (decision 2) */
+export const offMap = (n: MindNode): boolean => n.hidden || n.skipped;
 
 export function parse(text: string, title: string): ParsedNote {
   const lines = splitLines(text);
