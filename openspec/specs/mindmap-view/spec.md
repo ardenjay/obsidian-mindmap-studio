@@ -230,9 +230,9 @@ fitted when "Fit on open" is on. The saved state MUST NOT be written to the note
 When the user selects a node by clicking it or with the arrow keys, every editor that has the map's note open
 SHALL scroll to the line the node starts on. In editing mode the cursor SHALL move to the start of that line; in
 reading mode the view SHALL scroll to it. The root SHALL stand for the first line of the note. Focus SHALL stay
-on the mindmap, and no editor SHALL be opened when none shows the note. When the note is open only in tabs that
-are not shown, the first of them SHALL be brought to the front of its pane (loading it if Obsidian deferred it). Selections the map makes by itself
-(after an edit, undo or redo, when the note changes, or when revealing a heading) SHALL NOT move any editor.
+on the mindmap, and no editor SHALL be opened when none shows the note. When no tab of the note is shown, the first
+one in another pane SHALL be brought to the front (loaded if deferred); one in the map's pane SHALL NOT. Selections
+the map makes by itself (after edits, undo, redo, note changes, heading reveals) SHALL NOT move any editor.
 
 #### Scenario: Clicking a node scrolls the open note
 - **WHEN** the note is open in an editor beside the map and the user clicks the node for `- 設計` on line 12
@@ -247,8 +247,12 @@ are not shown, the first of them SHALL be brought to the front of its pane (load
 - **THEN** the editor moves to the first line of the note
 
 #### Scenario: A note in a background tab is brought to the front
-- **WHEN** the note is open only in a background tab behind another note, possibly not loaded yet since Obsidian started, and the user clicks a node
+- **WHEN** the note is open only in a background tab of another pane, behind another note, possibly not loaded yet since Obsidian started, and the user clicks a node
 - **THEN** that tab becomes the shown tab of its pane, its editor moves to the node's line, and the mindmap keeps focus
+
+#### Scenario: A note in the map's own pane stays behind
+- **WHEN** the note is open only as another tab in the same pane as the map, and the user clicks a node
+- **THEN** the map stays the shown tab, and the note's editor, if loaded, moves to the node's line
 
 ### Requirement: The followed section is briefly boxed
 When an editor in editing mode follows a selected node, the node's section (its line and its whole subtree, without
@@ -333,3 +337,21 @@ Node labels SHALL draw inline math written as `$…$` (or `$$…$$` inline) with
 #### Scenario: Math renderer not ready
 - **WHEN** the map opens before Obsidian's math renderer has loaded
 - **THEN** the node first shows the raw `$…$` text, and the map redraws with rendered math once the renderer has loaded
+
+### Requirement: Footnote references in node labels
+Node labels SHALL draw a footnote reference `[^label]` as a small superscript label. Hovering it SHALL show the text of the matching `[^label]: …` definition in the same note. A reference without a definition SHALL be drawn faded. Editing a node SHALL still show its raw text.
+
+#### Scenario: Reference with a definition
+- **WHEN** a node's text is `得到無因次[^1]的殘差 r` and the note has the line `[^1]: 無因次代表沒有單位，純數字`
+- **THEN** the node shows `得到無因次¹的殘差 r` with a small superscript 1, and hovering the 1 shows `無因次代表沒有單位，純數字`
+
+#### Scenario: Reference without a definition
+- **WHEN** a node's text has `[^x]` and the note has no `[^x]:` line
+- **THEN** the node shows a faded superscript x
+
+### Requirement: Text is measured in its own font
+Every width the map measures (node labels and their runs, edge labels, callouts) SHALL be measured in the font that text is drawn in, whatever was measured before it.
+
+#### Scenario: A label after an edge label
+- **WHEN** the map measures an edge label and then lays out the runs of a node label that has math or footnotes
+- **THEN** the node's runs are measured in the node's font, and the text sits where it is drawn
