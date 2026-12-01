@@ -109,6 +109,10 @@
 .mindmap-studio .mindmap-studio-node text tspan.mindmap-studio-link.is-unresolved { opacity: .55; text-decoration-style: dashed; }
 .mindmap-studio .mindmap-studio-node.is-root-tier text tspan.mindmap-studio-link,
 .mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 text tspan.mindmap-studio-link { fill: inherit; }
+/* Footnote references (node-footnotes): a small superscript; font-size matches FOOTNOTE_SCALE in core/footnotes.ts */
+.mindmap-studio .mindmap-studio-node text tspan.mindmap-studio-footnote { font-size: .7em; baseline-shift: super; fill: var(--mm-link); cursor: help; }
+.mindmap-studio .mindmap-studio-node text tspan.mindmap-studio-footnote.is-unresolved { opacity: .45; }
+.mindmap-studio.mm-theme-colorful .mindmap-studio-node.is-d1 text tspan.mindmap-studio-footnote { fill: inherit; }
 .mindmap-studio .mindmap-studio-node text.mindmap-studio-link-badge { fill: var(--mm-link); font-size: .9em; font-weight: 600; cursor: pointer; }
 .mindmap-studio .mindmap-studio-node.is-d1 text.mindmap-studio-link-badge { font-size: calc(13px * var(--mm-scale, 1)); }
 .mindmap-studio .mindmap-studio-node.is-deep text.mindmap-studio-link-badge { font-size: calc(12px * var(--mm-scale, 1)); }

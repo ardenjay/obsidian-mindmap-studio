@@ -14,6 +14,7 @@ import { keyToAction, navigate, type Action } from "../core/keymap";
 import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { findMath, mathSize } from "../core/math";
+import { FOOTNOTE_SCALE, findFootnotes, footnoteDefs } from "../core/footnotes";
 import { LinkSuggest } from "./LinkSuggest";
 import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
 import { parse, splitLines, type MindNode } from "../core/parse";
@@ -29,7 +30,7 @@ import { carryOver, keyOf, pathOf, shownAncestor } from "../core/state";
 export const VIEW_TYPE = "mindmap-studio-view";
 
 /** A piece of a label with math: a text run (maybe a link), or a rendered formula with its size in px */
-interface LabelPiece { text: string; link?: number; math?: { el: HTMLElement; w: number; h: number } }
+interface LabelPiece { text: string; link?: number; footnote?: string; math?: { el: HTMLElement; w: number; h: number } }
 /** Space above and below a formula taller than the node's text (node-math decision 5) */
 const MATH_PAD_Y = 8;
 /** Font size formulas are measured at; sizes are stored in em (node-math decision 3) */
@@ -228,6 +229,7 @@ export class MindmapView extends FileView implements HoverParent {
     const foldKeys = old ? this.keysOf(this.collapsed) : new Set<string>();
     const selKeys = old && this.selected ? this.keysOf(new Set([this.selected])) : new Set<string>();
     this.root = parse(text, this.file.basename).root;
+    this.footnotes = footnoteDefs(text);
     this.collapsed = carryOver(foldKeys, this.root);
     this.selected = [...carryOver(selKeys, this.root)][0] ?? null;
     // A node hidden meanwhile (e.g. from the editor) cannot stay selected: keys would act on it unseen
@@ -276,13 +278,48 @@ export class MindmapView extends FileView implements HoverParent {
     this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
     const badge = (findLinks(n.text).length ? this.badgeWidth(t.size) : 0) + (n.note ? this.badgeWidth(t.size) : 0);
     const pieces = this.labelPieces(n, t.size);
-    if (!pieces) return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + badge + t.padX * 2, h: t.h };
-    const textW = (p: LabelPiece) => (p.math ? p.math.w : this.measureCtx.measureText(p.text).width);
+    if (!pieces) {
+      const textW = findFootnotes(n.text).length
+        ? labelSegments(n.text).reduce((sum, seg) => sum + this.runWidth(seg), this.measureCtx.measureText(taskPrefix(n.task)).width)
+        : this.measureCtx.measureText(this.label(n)).width;
+      return { w: Math.ceil(textW) + badge + t.padX * 2, h: t.h };
+    }
+    const textW = (p: LabelPiece) => (p.math ? p.math.w : this.runWidth(p));
     const tallest = Math.max(0, ...pieces.map(p => p.math?.h ?? 0));
     return {
       w: Math.ceil(pieces.reduce((sum, p) => sum + textW(p), 0)) + badge + t.padX * 2,
       h: Math.max(t.h, Math.ceil(tallest) + MATH_PAD_Y),
     };
+  }
+
+  /** Footnote text by label, from the note's "[^label]: …" lines (node-footnotes decision 2) */
+  private footnotes = new Map<string, string>();
+
+  /** Width of a label run at measureCtx's font; a footnote reference is drawn smaller (node-footnotes decision 5) */
+  private runWidth(seg: { text: string; footnote?: string }): number {
+    const w = this.measureCtx.measureText(seg.text).width;
+    return seg.footnote === undefined ? w : w * FOOTNOTE_SCALE;
+  }
+
+  /** Add a label run to a <text>: plain, a link tspan, or a superscript footnote reference with its text on hover */
+  private appendRun(text: SVGTextElement, seg: { text: string; link?: number; footnote?: string }, links: Link[]): void {
+    if (seg.link === undefined && seg.footnote === undefined) { text.appendChild(document.createTextNode(seg.text)); return; }
+    const span = document.createElementNS(SVG_NS, "tspan");
+    span.textContent = seg.text;
+    if (seg.link !== undefined) {
+      span.addClass("mindmap-studio-link");
+      if (!this.resolve(links[seg.link]!)) span.addClass("is-unresolved");
+    } else {
+      span.addClass("mindmap-studio-footnote");
+      const def = this.footnotes.get(seg.footnote!);
+      if (def === undefined) span.addClass("is-unresolved");
+      else {
+        const tip = document.createElementNS(SVG_NS, "title");
+        tip.textContent = def;
+        span.appendChild(tip);
+      }
+    }
+    text.appendChild(span);
   }
 
   /** MathJax is loaded for this view (node-math decision 7); until then formulas are drawn as raw text */
@@ -353,7 +390,7 @@ export class MindmapView extends FileView implements HoverParent {
     if (box) out.push({ text: box });
     let any = false;
     for (const seg of labelSegments(n.text)) {
-      if (seg.math === undefined) { out.push({ text: seg.text, link: seg.link }); continue; }
+      if (seg.math === undefined) { out.push({ text: seg.text, link: seg.link, footnote: seg.footnote }); continue; }
       const f = this.formula(seg.math);
       if (f) { out.push({ text: seg.text, math: { el: f.el, ...mathSize(f.em, size) } }); any = true; }
       else out.push({ text: seg.text });
@@ -633,16 +670,9 @@ export class MindmapView extends FileView implements HoverParent {
       text.setAttribute("y", String(h / 2));
       text.setAttribute("dominant-baseline", "central");
       text.addClass("mm-label-run");
-      if (p.link === undefined) text.textContent = p.text;
-      else {
-        const span = document.createElementNS(SVG_NS, "tspan");
-        span.addClass("mindmap-studio-link");
-        if (!this.resolve(links[p.link]!)) span.addClass("is-unresolved");
-        span.textContent = p.text;
-        text.appendChild(span);
-      }
+      this.appendRun(text, p, links);
       out.push(text);
-      x += this.measureCtx.measureText(p.text).width;
+      x += this.runWidth(p);
     }
     return out;
   }
@@ -670,18 +700,11 @@ export class MindmapView extends FileView implements HoverParent {
     if (pieces) {
       this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
       g.append(rect, ...this.drawPieces(pieces, links, t.padX, b.h, t.size));
-    } else if (!links.length) text.textContent = this.label(n);
+    } else if (!links.length && !findFootnotes(n.text).length) text.textContent = this.label(n);
     else {
       const box = taskPrefix(n.task);
       if (box) text.appendChild(document.createTextNode(box));
-      for (const seg of labelSegments(n.text)) {
-        if (seg.link === undefined) { text.appendChild(document.createTextNode(seg.text)); continue; }
-        const span = document.createElementNS(SVG_NS, "tspan");
-        span.addClass("mindmap-studio-link");
-        if (!this.resolve(links[seg.link]!)) span.addClass("is-unresolved");
-        span.textContent = seg.text;
-        text.appendChild(span);
-      }
+      for (const seg of labelSegments(n.text)) this.appendRun(text, seg, links);
     }
     if (!pieces) g.append(rect, text);
 

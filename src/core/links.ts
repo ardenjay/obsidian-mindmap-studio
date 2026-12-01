@@ -3,6 +3,7 @@
  * the view resolves linkpaths with metadataCache and draws the segments.
  */
 import { displayText } from "./display";
+import { findFootnotes } from "./footnotes";
 import { findMath } from "./math";
 import type { MindNode } from "./parse";
 
@@ -17,13 +18,13 @@ export interface Link {
   embed: boolean;
 }
 
-/** A label part: plain text, link number `link`, or a formula `math` (its raw `$…$` in text) */
-export interface Segment { text: string; link?: number; math?: string }
+/** A label part: plain text, link number `link`, a formula `math` (its raw `$…$` in text), or a footnote reference (its label in text) */
+export interface Segment { text: string; link?: number; math?: string; footnote?: string }
 
 interface Match { raw: string; index: number; link: Link }
 
-/** Private-use placeholders for links and formulas while displayText strips markup */
-const LINK_MARK = 0xe000, MATH_MARK = 0xe800;
+/** Private-use placeholders for links, formulas and footnote references while displayText strips markup */
+const LINK_MARK = 0xe000, MATH_MARK = 0xe800, FOOTNOTE_MARK = 0xec00;
 
 const WIKILINK = /(!?)\[\[([^\]]+)\]\]/g;
 
@@ -51,18 +52,21 @@ export function findLinks(text: string): Link[] {
 }
 
 /**
- * The node's display label split into plain, link and math parts. Joined, the parts equal
- * displayText(text), except that formulas keep their raw text: each link and each formula outside a
- * link is swapped for a private-use placeholder, the whole text goes through displayText (so markup
+ * The node's display label split into plain, link, math and footnote parts. Joined, the parts equal
+ * displayText(text), except that formulas keep their raw text and footnote references show their label:
+ * each link, and each formula or reference outside a link or formula, is swapped for a private-use placeholder, the whole text goes through displayText (so markup
  * around them is still stripped), then split on the placeholders.
  */
 export function labelSegments(text: string): Segment[] {
   const links = scan(text);
   const inLink = (i: number) => links.some(l => i >= l.index && i < l.index + l.raw.length);
   const maths = findMath(text).filter(m => !inLink(m.index) && !inLink(m.index + m.raw.length - 1));
+  const inMath = (i: number) => maths.some(m => i >= m.index && i < m.index + m.raw.length);
+  const notes = findFootnotes(text).filter(f => !inLink(f.index) && !inMath(f.index));
   const marks = [
     ...links.map((m, i) => ({ index: m.index, raw: m.raw, mark: LINK_MARK + i })),
     ...maths.map((m, i) => ({ index: m.index, raw: m.raw, mark: MATH_MARK + i })),
+    ...notes.map((f, i) => ({ index: f.index, raw: f.raw, mark: FOOTNOTE_MARK + i })),
   ].sort((a, b) => a.index - b.index);
   let marked = "", last = 0;
   for (const m of marks) {
@@ -83,6 +87,10 @@ export function labelSegments(text: string): Segment[] {
       flush();
       const m = maths[code - MATH_MARK]!;
       out.push({ text: m.raw, math: m.src });
+    } else if (code >= FOOTNOTE_MARK && code - FOOTNOTE_MARK < notes.length) {
+      flush();
+      const label = notes[code - FOOTNOTE_MARK]!.label;
+      out.push({ text: label, footnote: label });
     } else plain += ch;
   }
   if (plain || !out.length) out.push({ text: plain });
