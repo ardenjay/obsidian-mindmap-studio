@@ -843,9 +843,11 @@ export class MindmapView extends FileView implements HoverParent {
     const leaves = ws.getLeavesOfType("markdown").filter(l => (l.getViewState().state as { file?: string } | undefined)?.file === path);
     if (!leaves.length) return;
     const shown = (l: WorkspaceLeaf) => l.view instanceof MarkdownView && l.view.containerEl.isShown();
-    if (!leaves.some(shown)) {
+    // A tab in the map's own pane would cover the map if brought forward (follow-same-pane decision 1)
+    const away = leaves.find(l => l.parent !== this.leaf.parent);
+    if (!leaves.some(shown) && away) {
       // Only behind other tabs: bring one forward (loading it), then take focus back for the keyboard and Claudian
-      await ws.revealLeaf(leaves[0]!);
+      await ws.revealLeaf(away);
       ws.setActiveLeaf(this.leaf, { focus: true });
       this.contentEl.focus();
       this.syncSelectionText(true);

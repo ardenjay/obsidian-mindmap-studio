@@ -34,9 +34,9 @@ describe("follow-in-editor 2.1 the open editors follow the selected node", () =>
   const plan = stub.makeFile("Plan.md");
   const other = stub.makeFile("Other.md");
 
-  async function setup(editors: (stub.MarkdownView | stub.Deferred)[]) {
+  async function setup(editors: (stub.MarkdownView | stub.Deferred)[], inMapPane: (stub.MarkdownView | stub.Deferred)[] = []) {
     const { MindmapView } = await import("../src/view/MindmapView");
-    const leaf = stub.makeLeaf([plan, other], editors);
+    const leaf = stub.makeLeaf([plan, other], editors, inMapPane);
     const v = new MindmapView(leaf as never);
     await v.setState({ file: "Plan.md" }, {} as never);
     const { root } = parse(md("- a", "- b", "  - c"), "Plan");
@@ -109,5 +109,47 @@ describe("follow-in-editor 2.1 the open editors follow the selected node", () =>
     await follow(root.children[1]!.children[0]!);
     expect(ws.revealed.length).toBe(1);
     expect(loaded.editor.cursor).toEqual({ line: 2, ch: 0 });
+  });
+});
+
+describe("follow-same-pane 1.1 a tab in the map's own pane is not brought forward", () => {
+  const plan = stub.makeFile("Plan.md");
+
+  async function setup(editors: (stub.MarkdownView | stub.Deferred)[], inMapPane: (stub.MarkdownView | stub.Deferred)[]) {
+    const { MindmapView } = await import("../src/view/MindmapView");
+    const leaf = stub.makeLeaf([plan], editors, inMapPane);
+    const v = new MindmapView(leaf as never);
+    await v.setState({ file: "Plan.md" }, {} as never);
+    const { root } = parse(md("- a", "- b"), "Plan");
+    const follow = (n: unknown) => (v as unknown as { followInEditors(n: unknown): Promise<void> }).followInEditors(n);
+    return { root, follow, ws: leaf.app.workspace };
+  }
+
+  it("the map stays shown, and a loaded editor there still follows", async () => {
+    const hidden = stub.makeMarkdownView(plan, "source", 10, false);
+    const { root, follow, ws } = await setup([hidden], [hidden]);
+    await follow(root.children[1]!);
+    expect(ws.revealed).toEqual([]);
+    expect(ws.activated).toEqual([]);
+    expect(hidden.shown).toBe(false);
+    expect(hidden.editor.cursor).toEqual({ line: 1, ch: 0 });
+  });
+
+  it("a deferred tab there stays as it is", async () => {
+    const loaded = stub.makeMarkdownView(plan, "source", 10, false);
+    const deferred = stub.makeDeferred(loaded);
+    const { root, follow, ws } = await setup([deferred], [deferred]);
+    await follow(root.children[1]!);
+    expect(ws.revealed).toEqual([]);
+    expect(loaded.editor.cursor).toBeNull();
+  });
+
+  it("with tabs in both panes, the one in the other pane is brought forward", async () => {
+    const same = stub.makeMarkdownView(plan, "source", 10, false);
+    const away = stub.makeMarkdownView(plan, "source", 10, false);
+    const { root, follow, ws } = await setup([same, away], [same]);
+    await follow(root.children[1]!);
+    expect(ws.revealed).toHaveLength(1);
+    expect([same.shown, away.shown]).toEqual([false, true]);
   });
 });

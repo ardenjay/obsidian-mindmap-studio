@@ -82,17 +82,20 @@ export const makeMarkdownView = (file: TFile, mode: "source" | "preview", lastLi
 export interface Deferred { deferred: true; file: string; loaded: MarkdownView }
 export const makeDeferred = (loaded: MarkdownView): Deferred => ({ deferred: true, file: loaded.file!.path, loaded });
 
-interface EditorLeaf { view: unknown; getViewState(): { type: string; state: { file?: string } }; loaded?: MarkdownView }
+interface EditorLeaf { view: unknown; parent: unknown; getViewState(): { type: string; state: { file?: string } }; loaded?: MarkdownView }
 
 /**
  * A leaf whose vault holds the given files; `editors` are the open Markdown tabs. The workspace records the
- * leaves it revealed and made active, so tests can check that the map takes focus back.
+ * leaves it revealed and made active, so tests can check that the map takes focus back. Editors listed in
+ * `inMapPane` are tabs of the map's own tab group (`parent`); the others are in another pane.
  */
-export function makeLeaf(files: TFile[], editors: (MarkdownView | Deferred)[] = []) {
+export function makeLeaf(files: TFile[], editors: (MarkdownView | Deferred)[] = [], inMapPane: (MarkdownView | Deferred)[] = []) {
   const byPath = new Map(files.map(f => [f.path, f]));
+  const mapPane = { pane: "map" }, otherPane = { pane: "other" };
+  const parentOf = (e: MarkdownView | Deferred) => (inMapPane.includes(e) ? mapPane : otherPane);
   const leaves: EditorLeaf[] = editors.map(e => "deferred" in e
-    ? { view: {}, loaded: e.loaded, getViewState: () => ({ type: "markdown", state: { file: e.file } }) }
-    : { view: e, getViewState: () => ({ type: "markdown", state: { file: e.file?.path } }) });
+    ? { view: {}, parent: parentOf(e), loaded: e.loaded, getViewState: () => ({ type: "markdown", state: { file: e.file } }) }
+    : { view: e, parent: parentOf(e), getViewState: () => ({ type: "markdown", state: { file: e.file?.path } }) });
   const workspace = {
     revealed: [] as unknown[],
     activated: [] as unknown[],
@@ -105,6 +108,7 @@ export function makeLeaf(files: TFile[], editors: (MarkdownView | Deferred)[] = 
     setActiveLeaf(leaf: unknown) { workspace.activated.push(leaf); },
   };
   return {
+    parent: mapPane,
     app: {
       scope: {},
       vault: { getAbstractFileByPath: (p: string) => byPath.get(p) ?? null, read: async () => "" },

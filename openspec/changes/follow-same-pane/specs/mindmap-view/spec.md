@@ -6,9 +6,9 @@
 When the user selects a node by clicking it or with the arrow keys, every editor that has the map's note open
 SHALL scroll to the line the node starts on. In editing mode the cursor SHALL move to the start of that line; in
 reading mode the view SHALL scroll to it. The root SHALL stand for the first line of the note. Focus SHALL stay
-on the mindmap, and no editor SHALL be opened when none shows the note. When the note is open only in tabs that
-are not shown, the first of them in a pane other than the map's SHALL be brought to the front of its pane (loading it if Obsidian deferred it); a tab in the map's own pane SHALL NOT be brought to the front. Selections the map makes by itself
-(after an edit, undo or redo, when the note changes, or when revealing a heading) SHALL NOT move any editor.
+on the mindmap, and no editor SHALL be opened when none shows the note. When no tab of the note is shown, the first
+one in another pane SHALL be brought to the front (loaded if deferred); one in the map's pane SHALL NOT. Selections
+the map makes by itself (after edits, undo, redo, note changes, heading reveals) SHALL NOT move any editor.
 
 #### Scenario: Clicking a node scrolls the open note
 - **WHEN** the note is open in an editor beside the map and the user clicks the node for `- 設計` on line 12
