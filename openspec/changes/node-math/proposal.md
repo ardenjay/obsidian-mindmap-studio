@@ -19,7 +19,7 @@ Node text such as `座標為 ($U_{C1}$, $V_{C1}$)` shows the raw LaTeX on the ma
 
 ## Impact
 
-- New pure module `src/core/math.ts`: finding math spans and sizing a MathJax SVG.
+- New pure module `src/core/math.ts`: finding math spans and scaling a measured formula.
 - `src/core/links.ts`: `labelSegments` also yields math segments.
 - `src/view/MindmapView.ts`: measuring and drawing labels with math, loading MathJax.
 - `styles.css`: math colour per tier.

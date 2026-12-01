@@ -3,6 +3,7 @@
  * the view resolves linkpaths with metadataCache and draws the segments.
  */
 import { displayText } from "./display";
+import { findMath } from "./math";
 import type { MindNode } from "./parse";
 
 export interface Link {
@@ -16,9 +17,13 @@ export interface Link {
   embed: boolean;
 }
 
-export interface Segment { text: string; link?: number }
+/** A label part: plain text, link number `link`, or a formula `math` (its raw `$…$` in text) */
+export interface Segment { text: string; link?: number; math?: string }
 
 interface Match { raw: string; index: number; link: Link }
+
+/** Private-use placeholders for links and formulas while displayText strips markup */
+const LINK_MARK = 0xe000, MATH_MARK = 0xe800;
 
 const WIKILINK = /(!?)\[\[([^\]]+)\]\]/g;
 
@@ -46,27 +51,38 @@ export function findLinks(text: string): Link[] {
 }
 
 /**
- * The node's display label split into plain and link parts. Joined, the parts equal
- * displayText(text): each link is swapped for a private-use placeholder, the whole text goes
- * through displayText (so markup around a link is still stripped), then split on the placeholders.
+ * The node's display label split into plain, link and math parts. Joined, the parts equal
+ * displayText(text), except that formulas keep their raw text: each link and each formula outside a
+ * link is swapped for a private-use placeholder, the whole text goes through displayText (so markup
+ * around them is still stripped), then split on the placeholders.
  */
 export function labelSegments(text: string): Segment[] {
-  const matches = scan(text);
+  const links = scan(text);
+  const inLink = (i: number) => links.some(l => i >= l.index && i < l.index + l.raw.length);
+  const maths = findMath(text).filter(m => !inLink(m.index) && !inLink(m.index + m.raw.length - 1));
+  const marks = [
+    ...links.map((m, i) => ({ index: m.index, raw: m.raw, mark: LINK_MARK + i })),
+    ...maths.map((m, i) => ({ index: m.index, raw: m.raw, mark: MATH_MARK + i })),
+  ].sort((a, b) => a.index - b.index);
   let marked = "", last = 0;
-  matches.forEach((m, i) => {
-    marked += text.slice(last, m.index) + String.fromCharCode(0xe000 + i);
+  for (const m of marks) {
+    marked += text.slice(last, m.index) + String.fromCharCode(m.mark);
     last = m.index + m.raw.length;
-  });
+  }
   marked += text.slice(last);
   const shown = displayText(marked);
   const out: Segment[] = [];
   let plain = "";
+  const flush = () => { if (plain) out.push({ text: plain }); plain = ""; };
   for (const ch of shown) {
-    const code = ch.charCodeAt(0) - 0xe000;
-    if (code >= 0 && code < matches.length) {
-      if (plain) out.push({ text: plain });
-      plain = "";
-      out.push({ text: displayText(matches[code]!.raw), link: code });
+    const code = ch.charCodeAt(0);
+    if (code >= LINK_MARK && code - LINK_MARK < links.length) {
+      flush();
+      out.push({ text: displayText(links[code - LINK_MARK]!.raw), link: code - LINK_MARK });
+    } else if (code >= MATH_MARK && code - MATH_MARK < maths.length) {
+      flush();
+      const m = maths[code - MATH_MARK]!;
+      out.push({ text: m.raw, math: m.src });
     } else plain += ch;
   }
   if (plain || !out.length) out.push({ text: plain });

@@ -112,3 +112,17 @@ export function makeLeaf(files: TFile[], editors: (MarkdownView | Deferred)[] = 
     },
   };
 }
+
+/** Obsidian's MathJax (CHTML): renderMath gives an element; tests set what it measures, in em */
+export const mathStub = {
+  size: { w: 2, h: 1 } as { w: number; h: number } | null,
+  loads: 0,
+  load: Promise.resolve(),
+  finished: 0,
+};
+export function loadMathJax(): Promise<void> { mathStub.loads++; return mathStub.load; }
+export function finishRenderMath(): Promise<void> { mathStub.finished++; return Promise.resolve(); }
+export function renderMath(source: string, _display: boolean): unknown {
+  if (source === "bad!") throw new Error("bad TeX");
+  return { source, cloneNode: () => ({ source }) };
+}

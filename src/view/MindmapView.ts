@@ -4,7 +4,7 @@
  * 這一層刻意保持薄：剖析（parse）、編輯（applyEdit）、版面（layout）、按鍵（keyToAction）、
  * 狀態延續（carryOver）都在 core 裡有測試；這裡只負責讀寫檔、量字寬、畫 SVG、接事件。
  */
-import { FileView, MarkdownView, Menu, Notice, Scope, TFile, normalizePath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { FileView, MarkdownView, Menu, Notice, Scope, TFile, finishRenderMath, loadMathJax, normalizePath, renderMath, type HoverParent, type HoverPopover, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { displayText, taskPrefix } from "../core/display";
 import { dropSide, findSlot, slotKey } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
@@ -13,6 +13,7 @@ import { CALLOUT_FONT, calloutShape, calloutSize, defaultCalloutOffset, type Off
 import { keyToAction, navigate, type Action } from "../core/keymap";
 import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
+import { findMath, mathSize } from "../core/math";
 import { LinkSuggest } from "./LinkSuggest";
 import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
 import { parse, splitLines, type MindNode } from "../core/parse";
@@ -26,6 +27,14 @@ import { readSides, type Sides } from "../core/sides";
 import { carryOver, keyOf, pathOf, shownAncestor } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-studio-view";
+
+/** A piece of a label with math: a text run (maybe a link), or a rendered formula with its size in px */
+interface LabelPiece { text: string; link?: number; math?: { el: HTMLElement; w: number; h: number } }
+/** Space above and below a formula taller than the node's text (node-math decision 5) */
+const MATH_PAD_Y = 8;
+/** Font size formulas are measured at; sizes are stored in em (node-math decision 3) */
+const MATH_REF_PX = 100;
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 /**
@@ -266,7 +275,90 @@ export class MindmapView extends FileView implements HoverParent {
     const t = this.tiers[this.tierOf(n)];
     this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
     const badge = (findLinks(n.text).length ? this.badgeWidth(t.size) : 0) + (n.note ? this.badgeWidth(t.size) : 0);
-    return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + badge + t.padX * 2, h: t.h };
+    const pieces = this.labelPieces(n, t.size);
+    if (!pieces) return { w: Math.ceil(this.measureCtx.measureText(this.label(n)).width) + badge + t.padX * 2, h: t.h };
+    const textW = (p: LabelPiece) => (p.math ? p.math.w : this.measureCtx.measureText(p.text).width);
+    const tallest = Math.max(0, ...pieces.map(p => p.math?.h ?? 0));
+    return {
+      w: Math.ceil(pieces.reduce((sum, p) => sum + textW(p), 0)) + badge + t.padX * 2,
+      h: Math.max(t.h, Math.ceil(tallest) + MATH_PAD_Y),
+    };
+  }
+
+  /** MathJax is loaded for this view (node-math decision 7); until then formulas are drawn as raw text */
+  private mathReady = false;
+  private mathLoading = false;
+  /** Rendered formulas by TeX source, with their size in em once measured; null when the source fails */
+  private mathCache = new Map<string, { el: HTMLElement; em: { w: number; h: number } | null } | null>();
+  /** Formulas rendered but not measured yet (decision 3) */
+  private mathQueue: string[] = [];
+  private mathFlushing: Promise<void> | null = null;
+
+  /** The rendered, measured formula; null while MathJax loads, before it is measured, or when it fails */
+  private formula(src: string): { el: HTMLElement; em: { w: number; h: number } } | null {
+    if (!this.mathReady) {
+      if (!this.mathLoading) {
+        this.mathLoading = true;
+        loadMathJax().then(() => { this.mathReady = true; this.render(); }, () => undefined);
+      }
+      return null;
+    }
+    let f = this.mathCache.get(src);
+    if (f === undefined) {
+      try {
+        f = { el: renderMath(src, false), em: null };
+        this.mathQueue.push(src);
+      } catch {
+        f = null;
+      }
+      this.mathCache.set(src, f);
+    }
+    return f?.em ? { el: f.el, em: f.em } : null;
+  }
+
+  /** Measure the queued formulas once MathJax's stylesheet and fonts are in, then redraw (decision 3) */
+  private flushMath(): Promise<void> {
+    if (!this.mathQueue.length) return Promise.resolve();
+    return this.mathFlushing ??= (async () => {
+      await finishRenderMath().catch(() => undefined);
+      await (document as { fonts?: { ready: Promise<unknown> } }).fonts?.ready;
+      const queue = this.mathQueue.splice(0);
+      for (const src of queue) {
+        const f = this.mathCache.get(src);
+        if (!f) continue;
+        f.em = this.measureFormula(f.el);
+        if (!f.em) this.mathCache.set(src, null);
+      }
+      this.mathFlushing = null;
+      this.render();
+    })();
+  }
+
+  /** A formula's size in em, read from a hidden copy at the reference size; null when it is empty */
+  private measureFormula(el: HTMLElement): { w: number; h: number } | null {
+    const host = this.mathHost ??= this.contentEl.createDiv({ cls: "mindmap-studio-math-measure" });
+    const box = host.createDiv({ cls: "mindmap-studio-math-box" });
+    box.appendChild(el.cloneNode(true));
+    const r = box.getBoundingClientRect();
+    box.remove();
+    return r.width > 0 && r.height > 0 ? { w: r.width / MATH_REF_PX, h: r.height / MATH_REF_PX } : null;
+  }
+  private mathHost: HTMLElement | null = null;
+
+  /** The label as text runs and rendered formulas; null when it has no formula to draw (node-math decision 4) */
+  private labelPieces(n: MindNode, size: number): LabelPiece[] | null {
+    if (!findMath(n.text).length) return null;
+    const out: LabelPiece[] = [];
+    const box = taskPrefix(n.task);
+    if (box) out.push({ text: box });
+    let any = false;
+    for (const seg of labelSegments(n.text)) {
+      if (seg.math === undefined) { out.push({ text: seg.text, link: seg.link }); continue; }
+      const f = this.formula(seg.math);
+      if (f) { out.push({ text: seg.text, math: { el: f.el, ...mathSize(f.em, size) } }); any = true; }
+      else out.push({ text: seg.text });
+    }
+    return any ? out : null;
   }
 
   /** Width the label on the line into n needs in the layout (edge-labels decision 4); 0 without a label */
@@ -408,6 +500,7 @@ export class MindmapView extends FileView implements HoverParent {
       if (n.callout && n.kind !== "root") callouts.appendChild(this.drawCallout(n, b));
     }
     this.maskEdges(edges, edgeLabelHoles(labelled), edgeMaskRegion([...boxes.values()]));
+    void this.flushMath();
     return boxes;
   }
 
@@ -510,6 +603,50 @@ export class MindmapView extends FileView implements HoverParent {
     return g;
   }
 
+  /**
+   * A label with formulas: text runs and math laid out left to right, vertically centred (node-math decision 4).
+   * measureCtx must hold the node's font.
+   */
+  private drawPieces(pieces: LabelPiece[], links: Link[], x0: number, h: number, fontPx: number): SVGElement[] {
+    const out: SVGElement[] = [];
+    let x = x0;
+    for (const p of pieces) {
+      if (p.math) {
+        const fo = document.createElementNS(SVG_NS, "foreignObject");
+        fo.addClass("mindmap-studio-math");
+        fo.setAttribute("x", String(x));
+        fo.setAttribute("y", String(h / 2 - p.math.h / 2));
+        fo.setAttribute("width", String(Math.ceil(p.math.w) + 1));
+        fo.setAttribute("height", String(Math.ceil(p.math.h)));
+        const box = document.createElementNS(XHTML_NS, "div") as HTMLDivElement;
+        box.addClass("mindmap-studio-math-box");
+        box.setCssProps({ "font-size": `${fontPx}px` });
+        box.appendChild(p.math.el.cloneNode(true));
+        fo.appendChild(box);
+        out.push(fo);
+        x += p.math.w;
+        continue;
+      }
+      if (!p.text) continue;
+      const text = document.createElementNS(SVG_NS, "text");
+      text.setAttribute("x", String(x));
+      text.setAttribute("y", String(h / 2));
+      text.setAttribute("dominant-baseline", "central");
+      text.addClass("mm-label-run");
+      if (p.link === undefined) text.textContent = p.text;
+      else {
+        const span = document.createElementNS(SVG_NS, "tspan");
+        span.addClass("mindmap-studio-link");
+        if (!this.resolve(links[p.link]!)) span.addClass("is-unresolved");
+        span.textContent = p.text;
+        text.appendChild(span);
+      }
+      out.push(text);
+      x += this.measureCtx.measureText(p.text).width;
+    }
+    return out;
+  }
+
   private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
     const g = document.createElementNS(SVG_NS, "g");
     const tier = this.tierOf(n), t = this.tiers[tier];
@@ -529,7 +666,11 @@ export class MindmapView extends FileView implements HoverParent {
     text.setAttribute("y", String(b.h / 2));
     text.setAttribute("dominant-baseline", "central");
     const links = findLinks(n.text);
-    if (!links.length) text.textContent = this.label(n);
+    const pieces = this.labelPieces(n, t.size);
+    if (pieces) {
+      this.measureCtx.font = `${t.weight} ${t.size}px ${getComputedStyle(this.contentEl).fontFamily}`;
+      g.append(rect, ...this.drawPieces(pieces, links, t.padX, b.h, t.size));
+    } else if (!links.length) text.textContent = this.label(n);
     else {
       const box = taskPrefix(n.task);
       if (box) text.appendChild(document.createTextNode(box));
@@ -542,7 +683,7 @@ export class MindmapView extends FileView implements HoverParent {
         text.appendChild(span);
       }
     }
-    g.append(rect, text);
+    if (!pieces) g.append(rect, text);
 
     if (links.length) {
       const badge = document.createElementNS(SVG_NS, "text");
