@@ -1,15 +1,20 @@
 import { Plugin, TFile } from "obsidian";
 import { normalizeSettings, type Settings } from "./core/appearance";
+import { RecentMaps } from "./core/recent-maps";
 import { MindmapSettingTab } from "./settings";
 import { flashField } from "./view/flash";
 import { HOVER_SOURCE, MindmapView, VIEW_TYPE } from "./view/MindmapView";
 
 export default class MindmapStudioPlugin extends Plugin {
   prefs!: Settings;
+  /** Last zoom, position and folds of each note's map this session (remember-map-per-note) */
+  private recentMaps = new RecentMaps();
 
   async onload(): Promise<void> {
     this.prefs = normalizeSettings(await this.loadData());
-    this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs));
+    this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs, this.recentMaps));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.recentMaps.rename(oldPath, file.path)));
+    this.registerEvent(this.app.vault.on("delete", file => this.recentMaps.forget(file.path)));
     this.addSettingTab(new MindmapSettingTab(this.app, this));
     // Box around the section an editor jumped to from the map (follow-in-editor)
     this.registerEditorExtension(flashField);

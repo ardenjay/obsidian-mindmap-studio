@@ -23,6 +23,7 @@ import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
 import { flashLines } from "./flash-effects";
 import type { EditorView } from "@codemirror/view";
 import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
+import { RecentMaps } from "../core/recent-maps";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier, type TierStyle } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
@@ -92,7 +93,11 @@ export class MindmapView extends FileView implements HoverParent {
   private tiers = tiersFor("medium");
   private gaps = gapsFor("normal");
 
-  constructor(leaf: WorkspaceLeaf, private readonly getSettings: () => Settings = () => DEFAULT_SETTINGS) {
+  /**
+   * @param memory the plugin's last map state per note, shared by all views (remember-map-per-note decision 2)
+   */
+  constructor(leaf: WorkspaceLeaf, private readonly getSettings: () => Settings = () => DEFAULT_SETTINGS,
+              private readonly memory: RecentMaps = new RecentMaps()) {
     super(leaf);
     // Navigable: following a link in the same tab is recorded in the tab's Back/Forward history
     this.navigation = true;
@@ -135,8 +140,10 @@ export class MindmapView extends FileView implements HoverParent {
 
   /** Zoom, pan and folds ride along with the file in history entries and workspace.json (remember-map-view) */
   getState(): Record<string, unknown> {
-    return { ...super.getState(), ...mapState(this.zoom, this.pan, this.keysOf(this.collapsed)) };
+    return { ...super.getState(), ...this.mapStateNow() };
   }
+
+  private mapStateNow() { return mapState(this.zoom, this.pan, this.keysOf(this.collapsed)); }
 
   /** After the note loaded: put back saved folds and, if both are valid, zoom and pan (no re-centring) */
   private restoreMapState(state: unknown): void {
@@ -152,6 +159,7 @@ export class MindmapView extends FileView implements HoverParent {
 
   /** Pan, zoom or folds changed: let Obsidian save the workspace (debounced) so a restart sees them */
   private saveLayout(): void {
+    if (this.file) this.memory.remember(this.file.path, this.mapStateNow());
     this.app.workspace.requestSaveLayout();
   }
 
@@ -165,7 +173,9 @@ export class MindmapView extends FileView implements HoverParent {
     await this.reload();
   }
 
-  async onUnloadFile(_file: TFile): Promise<void> {
+  async onUnloadFile(file: TFile): Promise<void> {
+    // Before leaving: a link back here reopens the map as it is now (remember-map-per-note decision 3)
+    this.memory.remember(file.path, this.mapStateNow());
     this.root = null;
     this.stage?.empty();
   }
@@ -1215,7 +1225,9 @@ export class MindmapView extends FileView implements HoverParent {
     if (!newTab && dest === this.file) { if (l.subpath) this.reveal(l.subpath); return; }
     const leaf = newTab ? this.app.workspace.getLeaf("tab") : this.leaf;
     if (dest.extension !== "md") { await leaf.openFile(dest); return; }
-    await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: dest.path, subpath: l.subpath || undefined } });
+    // The target's last zoom, position and folds this session; a heading is still revealed (remember-map-per-note)
+    const state = { file: dest.path, subpath: l.subpath || undefined, ...this.memory.recall(dest.path) };
+    await leaf.setViewState({ type: VIEW_TYPE, active: true, state });
   }
 
   /** Same as clicking an unresolved link in a note: create it in the "new note" folder */
