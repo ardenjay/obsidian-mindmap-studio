@@ -134,8 +134,11 @@ function split(n: MindNode, line: string, tail: string): void {
   n.suffix = line.slice(start + text.length);
 }
 
-/** "Line 4：…" or "Line 12: …": a list item about a line of code (skip-code-line-notes decision 1) */
-const CODE_LINE_NOTE = /^Line \d+\s*[:：]/;
+/**
+ * A list item about lines of code (skip-code-line-notes decision 1): "Line 4：…", "Lines 5-8: …", "Line 4、7：…",
+ * "Line 2 到 6：…", "Line 3 (第一個 cell)：…" (skip-code-line-ranges decision 1)
+ */
+const CODE_LINE_NOTE = /^Lines? \d+(?:\s*(?:[-–~,、]|到|至)\s*\d+)*(?:\s*[(（][^)）]*[)）])?\s*[:：]/;
 
 /** Whether the map leaves n out with its subtree: hidden by its comment, or a code-line note (decision 2) */
 export const offMap = (n: MindNode): boolean => n.hidden || n.skipped;

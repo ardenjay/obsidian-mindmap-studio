@@ -18,9 +18,18 @@ describe("skip-code-line-notes 1.1 Line N: list items are skipped", () => {
   });
 
   it("other text, headings and near misses are not", () => {
-    const [a, b, c, d] = kids(md("- 設定：相機橫移 0.1 m", "- See Line 4: below", "- Lines 3: x", "- Line four: x"));
-    expect([a, b, c, d].map(n => n!.skipped)).toEqual([false, false, false, false]);
+    const items = kids(md("- 設定：相機橫移 0.1 m", "- See Line 4: below", "- Line four: x", "- Line 3 的 bias：x", "- Line 4 `-e`：x"));
+    expect(items.map(n => n.skipped)).toEqual([false, false, false, false, false]);
     expect(kids(md("# Line 4: heading"))[0]!.skipped).toBe(false);
+  });
+
+  it("skip-code-line-ranges 1.1: ranges, lists, Lines and a parenthetical", () => {
+    const items = kids(md(
+      "- Line 5-8：設定中斷", "- Line 5–8: x", "- Line 5~8：x", "- Line 2 到 6：x", "- Line 2 至 6：x",
+      "- Line 4、7：x", "- Lines 3, 9: x", "- Line 1,2,3: x", "- Lines 3: x",
+      "- Line 3 (第一個 cell)：匯入", "- Line 5–8（`x`、`y`）：x",
+    ));
+    expect(items.map(n => n.skipped)).toEqual(items.map(() => true));
   });
 
   it("the note link and comments are peeled first", () => {

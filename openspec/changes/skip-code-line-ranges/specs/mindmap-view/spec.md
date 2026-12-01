@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Code-line notes are left out of the map
-A list item whose text starts with a code-line reference and a colon SHALL be left out of the map with its subtree, the same way as a hidden node: not drawn, laid out, counted on fold dots, or reached with the arrow keys, and shown faded while *Show hidden nodes* is on. A code-line reference is `Line` or `Lines`, a space and a number, optionally followed by more numbers joined by `-`, `–`, `~`, `,`, `、`, `到` or `至`, and by one parenthetical; the colon is `:` or `：`. The note SHALL NOT be changed, and the right-click menu SHALL NOT offer *Hide from mindmap* or *Show in mindmap* for such an item.
+A list item whose text starts with a code-line reference and a colon SHALL be left out of the map with its subtree like a hidden node, and shown faded while *Show hidden nodes* is on. A code-line reference is `Line` or `Lines`, a space and a number, optionally followed by more numbers joined by `-`, `–`, `~`, `,`, `、`, `到` or `至`, and by one parenthetical; the colon is `:` or `：`. The note SHALL NOT change, and its menu SHALL NOT offer *Hide*/*Show in mindmap*.
 
 #### Scenario: Line notes under a node
 - **WHEN** a node has the children `設定：相機橫移 0.1 m`, `Line 4：焦距 500 像素` and `Line 5：量到的視差是 2`
