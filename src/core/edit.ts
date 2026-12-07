@@ -8,6 +8,7 @@ import { calloutMark, content, HIDE_MARK, offMap, parse, type Callout, type Mind
 import { indentUnit, listPrefix, nextBullet } from "./style";
 import { readSides, setSides, type Sides } from "./sides";
 import type { Side } from "./layout";
+import type { ImagePlace } from "./images";
 
 /** 從根往下的子節點索引序列；[] 是根 */
 export type Path = number[];
@@ -24,6 +25,8 @@ export type EditOp =
   | { type: "setHidden"; path: Path; expect: string; hidden: boolean }
   /** Set, move or (null / blank text) remove the speech-bubble note on this node (callouts) */
   | { type: "setCallout"; path: Path; expect: string; callout: Callout | null }
+  /** Set, replace, resize, move or (null) remove the node's image (node-images); `place` defaults to the current side, else above */
+  | { type: "setImage"; path: Path; expect: string; embed: string | null; place?: ImagePlace }
   /** Link (the raw `📝` link) or, with null, unlink the node's separate note (node-notes) */
   | { type: "setNote"; path: Path; expect: string; note: string | null }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string;
@@ -119,6 +122,7 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
     case "setEdge":    return setEdge(note, target, op.path, op.label);
     case "setHidden":  return setHidden(note, target, op.path, op.hidden);
     case "setCallout": return setCallout(note, target, op.path, op.callout);
+    case "setImage":   return setImage(note, target, op.path, op.embed, op.place);
     case "setNote":
       return target.kind === "root" ? fail("invalid") : rewriteTail(note, target, { ...tailOf(target), note: op.note }, op.path);
     case "moveUp":     return swap(note, op.path, -1);
@@ -184,17 +188,30 @@ function setCallout(note: ParsedNote, n: MindNode, path: Path, callout: Callout 
   return rewriteTail(note, n, { ...tailOf(n), callout: next }, path);
 }
 
-/** The comments at the end of a node's line */
-interface Tail { note: string | null; edge: string | null; callout: Callout | null; hidden: boolean }
-const tailOf = (n: MindNode): Tail => ({ note: n.note, edge: n.edge, callout: n.callout, hidden: n.hidden });
+/** Node image (node-images decision 2): leading embeds live in the prefix, trailing ones first in the tail */
+function setImage(note: ParsedNote, n: MindNode, path: Path, embed: string | null, place?: ImagePlace): EditResult {
+  if (n.kind === "root") return fail("invalid");
+  let base = n.prefix;
+  if (n.image?.place === "above") base = base.slice(0, base.lastIndexOf(n.image.raw));
+  if (embed && !/\s$/.test(base)) base += " ";
+  const where: ImagePlace = !n.text ? "above" : place ?? n.image?.place ?? "above";
+  if (!embed) return rewriteTail(note, n, { ...tailOf(n), image: null }, path, base + n.text);
+  if (where === "above") return rewriteTail(note, n, { ...tailOf(n), image: null }, path, base + embed + (n.text ? " " : "") + n.text);
+  return rewriteTail(note, n, { ...tailOf(n), image: embed }, path, base + n.text);
+}
+
+/** The comments at the end of a node's line, after a trailing (below) image */
+interface Tail { image: string | null; note: string | null; edge: string | null; callout: Callout | null; hidden: boolean }
+const tailOf = (n: MindNode): Tail => ({ image: n.image?.place === "below" ? n.image.raw : null,
+  note: n.note, edge: n.edge, callout: n.callout, hidden: n.hidden });
 
 /** Node line = prefix, text, then the note link and the edge, callout and hide comments, then the original trailing spaces */
-function rewriteTail(note: ParsedNote, n: MindNode, tail: Tail, focus: Path): EditResult {
+function rewriteTail(note: ParsedNote, n: MindNode, tail: Tail, focus: Path, head = n.prefix + n.text): EditResult {
   const lines = note.lines.slice();
   const raw = lines[n.line]!;
-  const head = n.prefix + n.text;
   const trailing = /\s*$/.exec(n.suffix)![0];
   const parts = [
+    ...(tail.image ? [tail.image] : []),
     ...(tail.note ? [tail.note] : []),
     ...(tail.edge ? [`%%edge: ${tail.edge}%%`] : []),
     ...(tail.callout ? [calloutMark(tail.callout)] : []),

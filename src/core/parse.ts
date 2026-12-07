@@ -5,6 +5,7 @@
  * （見 design.md 決策 1）。剖析時保留每一行原本的換行字元，編輯才能做到「沒改的行逐字不變」。
  */
 import { NOTE_LINK } from "./notes";
+import { LEADING_IMAGE, TRAILING_IMAGE, parseImage, type NodeImage } from "./images";
 
 export type NodeKind = "root" | "heading" | "list";
 
@@ -28,6 +29,8 @@ export interface MindNode {
   callout: Callout | null;
   /** The node's separate note (node-notes): the trailing `[[…|📝]]` / `[📝](…)` link as written; null when absent */
   note: string | null;
+  /** Image in the node box (node-images): a leading embed (kept in `prefix`, image above the text) or a trailing one (in `suffix`, below); null when absent */
+  image: NodeImage | null;
   /** 本身範圍的起點：一般節點等於 line；根為 0 */
   bodyStart: number;
   /** 本身＋歸屬內容的結尾（不含），也就是下一個節點所在行 */
@@ -87,7 +90,7 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, edge: null, hidden: false, skipped: false, callout: null, note: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, hidden: false, skipped: false, callout: null, note: null, image: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
 
@@ -111,7 +114,15 @@ export function calloutMark(c: Callout): string {
 function split(n: MindNode, line: string, tail: string): void {
   const lead = /^\s*/.exec(tail)![0].length;
   let text = tail.trim();
-  const start = line.length - tail.length + lead;
+  let start = line.length - tail.length + lead;
+  // A leading image embed: image above the text (node-images decision 1)
+  const li = LEADING_IMAGE.exec(text);
+  const lim = li && parseImage(li[1]!);
+  if (li && lim) {
+    n.image = { raw: li[1]!, ...lim, place: "above" };
+    text = text.slice(li[0].length);
+    start += li[0].length;
+  }
   // Edge, callout and hide comments and the note link may come in any order at the end of the line
   for (;;) {
     const k = n.note === null ? NOTE_LINK.exec(text) : null;
@@ -120,6 +131,9 @@ function split(n: MindNode, line: string, tail: string): void {
     if (m) { text = text.slice(0, m.index); n.edge = m[1]!; continue; }
     const h = HIDE.exec(text);
     if (h) { text = text.slice(0, h.index); n.hidden = true; continue; }
+    const ti = n.image === null ? TRAILING_IMAGE.exec(text) : null;
+    const tim = ti && parseImage(ti[1]!);
+    if (ti && tim) { text = text.slice(0, ti.index); n.image = { raw: ti[1]!, ...tim, place: "below" }; continue; }
     const c = CALLOUT.exec(text);
     if (c) {
       text = text.slice(0, c.index);

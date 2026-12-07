@@ -53,6 +53,11 @@ writeFileSync(join(VAULT, "地圖.pdf"), "%PDF-1.1\n%%EOF\n");
 const EDGES = "連線.md";
 const EDGES_TEXT = "- 原因 %%edge: 因為%%\n  - 結果\n- 例子\n";
 writeFileSync(join(VAULT, EDGES), EDGES_TEXT);
+// node-images: an SVG of 480 × 240 (drawn capped at 240 × 120), and a map that uses it
+const IMGS = "圖片.md";
+const IMGS_TEXT = "- ![[corner.svg]] 牆角\n- 文字\n- ![[nope.png]] 遺失\n";
+writeFileSync(join(VAULT, IMGS), IMGS_TEXT);
+writeFileSync(join(VAULT, "corner.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="#3b6fd6"/></svg>');
 writeFileSync(join(UD, "obsidian.json"), JSON.stringify({ vaults: { e2e00000: { path: VAULT, ts: Date.now(), open: true } } }));
 
 const app = spawn("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", APPIMAGE,
@@ -1058,6 +1063,78 @@ try {
   await sleep(600);
   check("edge-labels: indenting keeps the label with the node", (await readE()).includes("  - 例子 %%edge: 例如%%\n"), await readE());
   await page.screenshot({ path: join(SHOTS, "edge-labels.png") });
+  await back();
+  await sleep(300);
+
+  // ── node-images ──────────────────────────────────────────────────────────────
+  await page.evaluate(async p => {
+    const leaf = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+    await leaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: p } });
+  }, IMGS);
+  await sleep(1200);
+  const readI = () => page.evaluate(p => window.app.vault.adapter.read(p), IMGS);
+  const imgGeo = () => page.evaluate(() => {
+    const g = [...document.querySelectorAll(".mindmap-studio-node")].find(x => x.querySelector("image"));
+    if (!g) return null;
+    const im = g.querySelector("image"), tx = g.querySelector(":scope > text");
+    return { w: im.getAttribute("width"), h: im.getAttribute("height"), imgY: Number(im.getAttribute("y")), textY: Number(tx.getAttribute("y")), label: tx.textContent };
+  });
+  let geoI = await imgGeo();
+  check("node-images: embed drawn in the node, capped at 240 wide, text below it",
+    !!geoI && geoI.w === "240" && geoI.h === "120" && geoI.label === "牆角" && geoI.textY > geoI.imgY + 120, JSON.stringify(geoI));
+  check("node-images: missing file shows a placeholder with its name",
+    (await page.locator(".mindmap-studio-image.is-missing", { hasText: "nope.png" }).count()) === 1);
+
+  // Paste a PNG onto 文字
+  await node("文字").click();
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas"); c.width = 60; c.height = 30;
+    c.getContext("2d").fillRect(0, 0, 60, 30);
+    const blob = await new Promise(r => c.toBlob(r, "image/png"));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "image.png", { type: "image/png" }));
+    const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+    document.querySelector(".workspace-leaf.mod-active .mindmap-studio")?.dispatchEvent(ev);
+  });
+  await sleep(1000);
+  const pasted = await page.evaluate(() => window.app.vault.getFiles().filter(f => f.name.startsWith("Pasted image ")).map(f => f.path));
+  const afterPaste = await readI();
+  check("node-images: paste saves a Pasted image file and puts it above the text",
+    pasted.length === 1 && new RegExp(`^- !\\[\\[${pasted[0]?.replace(/[.]/g, "\\.")}\\]\\] 文字$`, "m").test(afterPaste), JSON.stringify({ pasted, afterPaste }));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(700);
+  check("node-images: undo restores the line and keeps the file",
+    (await readI()) === IMGS_TEXT && (await page.evaluate(p => !!window.app.vault.getAbstractFileByPath(p), pasted[0])), await readI());
+
+  // Text on an image node
+  await node("牆角").click();
+  await page.keyboard.press("F2");
+  await sleep(200);
+  const editVal = await page.locator(".mindmap-studio-input").inputValue();
+  await page.locator(".mindmap-studio-input").fill("角落");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("node-images: the editor shows only the text, and saving keeps the image",
+    editVal === "牆角" && (await readI()).startsWith("- ![[corner.svg]] 角落\n"), JSON.stringify({ editVal, text: await readI() }));
+  await node("角落").click({ button: "right" });
+  await menuItem("Text above image").click();
+  await sleep(700);
+  geoI = await imgGeo();
+  check("node-images: Text above image moves the embed after the text and the text row on top",
+    (await readI()).startsWith("- 角落 ![[corner.svg]]\n") && !!geoI && geoI.textY < geoI.imgY, JSON.stringify({ geoI, text: await readI() }));
+  await node("角落").click({ button: "right" });
+  await menuItem("Image size: Large").click();
+  await sleep(700);
+  geoI = await imgGeo();
+  check("node-images: Image size Large writes |400 and draws it 400 wide",
+    (await readI()).startsWith("- 角落 ![[corner.svg|400]]\n") && geoI?.w === "400", JSON.stringify({ geoI, text: await readI() }));
+  await page.screenshot({ path: join(SHOTS, "node-images.png") });
+  await node("角落").click({ button: "right" });
+  await menuItem("Remove image").click();
+  await sleep(700);
+  check("node-images: Remove image drops the embed and keeps the file",
+    (await readI()).startsWith("- 角落\n") && (await page.evaluate(() => !!window.app.vault.getAbstractFileByPath("corner.svg"))), await readI());
   await back();
   await sleep(300);
 

@@ -20,6 +20,7 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 - **Jump to the section.** Clicking a node (or moving to it with the arrow keys) scrolls the note's open editor to that line and outlines the section in yellow for a moment. A note behind another tab is brought to the front. The map keeps focus, so you can keep navigating.
 - **Callouts.** Add a speech-bubble note that points at a node, for a formula or a side remark that should not be a child node. Drag it wherever you like; it stays there.
 - **Node notes.** Give a node its own note for longer writing. A 📝 icon on the node opens it in a pane beside the map, ready to type in.
+- **Images in nodes.** Paste a screenshot onto a node (or drop an image file on it), as in XMind. The picture sits in the node box with the text above or below it, and the note shows it too.
 - **Hide nodes.** Leave bookkeeping sections (progress, review dates…) out of the map without removing them from the note. Hidden nodes can be shown faded and brought back at any time.
 - **Use the selection.** The selected node's Markdown, with its children, becomes the page's text selection: `Ctrl/Cmd` + `C` copies it, and plugins that read the current selection (such as AI chat sidebars) receive it.
 - **Remembers your view.** Zoom, position and folded branches are kept when you go Back and Forward and when Obsidian restarts.
@@ -47,6 +48,7 @@ Open a note and run **Mindmap Studio: Open current note as mindmap** from the co
 | Label a line | Double-click the line or its label, or `Shift` + `F2` for the line into the selected node; save an empty label to remove it |
 | Add a callout | Right-click a node → **Add callout**; drag the bubble to move it, double-click it to edit; **Remove callout** or an empty text removes it |
 | Add a note to a node | Right-click it → **Add note**: a note named after the node is created in your default folder for new notes, linked from the node's line, and opened beside the map to type in. Click 📝 to open it again; **Delete note** removes the link and moves the note to the trash |
+| Add an image to a node | Select it and paste (`Ctrl/Cmd` + `V`), or drop an image file on it; the file is saved where Obsidian saves attachments. Right-click → **Image size**, **Text above/below image**, **Remove image** (the file is kept) |
 | Hide a node (with subtree) | Right-click it → **Hide from mindmap** |
 | Show hidden nodes | Right-click → **Show hidden nodes** (faded, this tab only); right-click one → **Show in mindmap** to bring it back |
 
@@ -89,6 +91,13 @@ A node's note is a normal link at the end of its line whose text is 📝, so Obs
 
 ```markdown
 ## How a measurement becomes a residual [[How a measurement becomes a residual|📝]]
+```
+
+A node's image is an ordinary embed at the start or the end of its line; the order on the line is the order in the node box (image on top, or text on top), and `|width` sets its width:
+
+```markdown
+- ![[Pasted image 20261207101500.png]] corner
+- corner ![[corner.png|400]]
 ```
 
 You can also type these comments and links yourself in the editor; delete one to remove the label or callout, or show the node again. `dx`/`dy` is where you dragged the callout, relative to the node; without it the callout sits above the node.

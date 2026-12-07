@@ -190,3 +190,8 @@
 .mindmap-studio-note-icon:hover text { transform: scale(1.18); }
 .mindmap-studio-note-icon:active text { transform: scale(1.05); }
 .mindmap-studio-note-icon.is-unresolved { opacity: .4; }
+
+/* node-images: image inside the node box; placeholder while loading or when the file is missing */
+.mindmap-studio-image image { pointer-events: none; }
+.mindmap-studio-image rect { fill: none; stroke: var(--mm-edge); stroke-width: 1; stroke-dasharray: 4 3; }
+.mindmap-studio-image text { font-size: 11px; fill: var(--text-muted); }

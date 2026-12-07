@@ -15,6 +15,7 @@ import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { findMath, mathSize } from "../core/math";
 import { FOOTNOTE_SCALE, findFootnotes, footnoteDefs } from "../core/footnotes";
+import { imageBox, imageEmbed, pastedImageName, stackNode, withWidth, type ImagePlace } from "../core/images";
 import { LinkSuggest } from "./LinkSuggest";
 import { MathRenderer } from "./MathRenderer";
 import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
@@ -205,6 +206,9 @@ export class MindmapView extends FileView implements HoverParent {
     this.selText = el.createDiv({ cls: "mindmap-studio-seltext", attr: { "aria-hidden": "true" } });
 
     this.registerDomEvent(el, "keydown", e => this.onKey(e));
+    this.registerDomEvent(el, "paste", e => this.onPaste(e));
+    this.registerDomEvent(el, "dragover", e => this.onFileDragOver(e));
+    this.registerDomEvent(el, "drop", e => this.onFileDrop(e));
     // registerDomEvent 只收 HTMLElement；SVG 的事件自己掛，並登記在卸載時拿掉
     const wheel = (e: WheelEvent) => this.onWheel(e);
     const down = (e: MouseEvent) => this.onMouseDown(e);
@@ -287,6 +291,13 @@ export class MindmapView extends FileView implements HoverParent {
 
   private measure(n: MindNode): { w: number; h: number } {
     if (n === this.placeholder) return PLACEHOLDER;
+    const size = this.textSize(n);
+    const st = this.stackOf(n, size);
+    return st ? { w: st.w, h: st.h } : size;
+  }
+
+  /** The node's box without its image: the label (with formulas and footnotes), badges and padding */
+  private textSize(n: MindNode): { w: number; h: number } {
     const t = this.tiers[this.tierOf(n)], font = this.nodeFont(t);
     const badge = (findLinks(n.text).length ? this.badgeWidth(t.size) : 0) + (n.note ? this.badgeWidth(t.size) : 0);
     const pieces = this.labelPieces(n, t.size);
@@ -365,6 +376,46 @@ export class MindmapView extends FileView implements HoverParent {
       else out.push({ text: seg.text });
     }
     return any ? out : null;
+  }
+
+  // ── Node images (node-images) ────────────────────────────────────────────────
+
+  /** Natural sizes of loaded images, keyed by path and mtime; "loading" / "error" while unknown (decision 3) */
+  private imageSizes = new Map<string, { w: number; h: number } | "loading" | "error">();
+  private imageRedraw = 0;
+
+  private imageFile(n: MindNode): TFile | null {
+    if (!n.image) return null;
+    const f = this.app.metadataCache.getFirstLinkpathDest(n.image.linkpath, this.file?.path ?? "");
+    return f instanceof TFile ? f : null;
+  }
+
+  /** Virtual proxy: the natural size when known; otherwise null, and start loading, redrawing once it is known */
+  private naturalSize(f: TFile): { w: number; h: number } | null {
+    const key = `${f.path}@${f.stat.mtime}`;
+    const got = this.imageSizes.get(key);
+    if (got === "loading" || got === "error") return null;
+    if (got) return got;
+    this.imageSizes.set(key, "loading");
+    const img = new Image();
+    const done = (v: { w: number; h: number } | "error") => {
+      this.imageSizes.set(key, v);
+      if (this.imageRedraw) return;
+      this.imageRedraw = window.requestAnimationFrame(() => { this.imageRedraw = 0; if (!this.dragging) this.render(); });
+    };
+    img.onload = () => done({ w: img.naturalWidth, h: img.naturalHeight });
+    img.onerror = () => done("error");
+    img.src = this.app.vault.getResourcePath(f);
+    return null;
+  }
+
+  /** Box layout of a node with an image: its size and where the image and the text row go; null without an image */
+  private stackOf(n: MindNode, text: { w: number; h: number }) {
+    if (!n.image || n === this.placeholder) return null;
+    const f = this.imageFile(n);
+    const img = imageBox(f ? this.naturalSize(f) : null, n.image.width);
+    const pad = this.tiers[this.tierOf(n)].padX;
+    return { img, ...stackNode(text, img, n.image.place, n.text !== "" || n.task !== null, pad) };
   }
 
   /** Width the label on the line into n needs in the layout (edge-labels decision 4); 0 without a label */
@@ -608,7 +659,7 @@ export class MindmapView extends FileView implements HoverParent {
   }
 
   /** A label with formulas: text runs and math laid out left to right, vertically centred (node-math decision 4) */
-  private drawPieces(pieces: LabelPiece[], links: Link[], x0: number, h: number, t: TierStyle): SVGElement[] {
+  private drawPieces(pieces: LabelPiece[], links: Link[], x0: number, cy: number, t: TierStyle): SVGElement[] {
     const font = this.nodeFont(t);
     const out: SVGElement[] = [];
     let x = x0;
@@ -617,7 +668,7 @@ export class MindmapView extends FileView implements HoverParent {
         const fo = document.createElementNS(SVG_NS, "foreignObject");
         fo.addClass("mindmap-studio-math");
         fo.setAttribute("x", String(x));
-        fo.setAttribute("y", String(h / 2 - p.math.h / 2));
+        fo.setAttribute("y", String(cy - p.math.h / 2));
         fo.setAttribute("width", String(Math.ceil(p.math.w) + 1));
         fo.setAttribute("height", String(Math.ceil(p.math.h)));
         const box = document.createElementNS(XHTML_NS, "div") as HTMLDivElement;
@@ -632,7 +683,7 @@ export class MindmapView extends FileView implements HoverParent {
       if (!p.text) continue;
       const text = document.createElementNS(SVG_NS, "text");
       text.setAttribute("x", String(x));
-      text.setAttribute("y", String(h / 2));
+      text.setAttribute("y", String(cy));
       text.setAttribute("dominant-baseline", "central");
       text.addClass("mm-label-run");
       this.appendRun(text, p, links);
@@ -640,6 +691,34 @@ export class MindmapView extends FileView implements HoverParent {
       x += this.runWidth(p, font);
     }
     return out;
+  }
+
+  /** The node's image, or a dashed placeholder with the file name while loading or when missing */
+  private drawImage(n: MindNode, size: { w: number; h: number }, x: number, y: number): SVGGElement {
+    const g = document.createElementNS(SVG_NS, "g");
+    g.addClass("mindmap-studio-image");
+    const f = this.imageFile(n);
+    const known = f && this.naturalSize(f);
+    if (f && known) {
+      const img = document.createElementNS(SVG_NS, "image");
+      img.setAttribute("href", this.app.vault.getResourcePath(f));
+      img.setAttribute("x", String(x)); img.setAttribute("y", String(y));
+      img.setAttribute("width", String(size.w)); img.setAttribute("height", String(size.h));
+      img.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      g.appendChild(img);
+      return g;
+    }
+    g.addClass(f ? "is-loading" : "is-missing");
+    const box = document.createElementNS(SVG_NS, "rect");
+    box.setAttribute("x", String(x)); box.setAttribute("y", String(y));
+    box.setAttribute("width", String(size.w)); box.setAttribute("height", String(size.h));
+    box.setAttribute("rx", "4");
+    const label = document.createElementNS(SVG_NS, "text");
+    label.setAttribute("x", String(x + size.w / 2)); label.setAttribute("y", String(y + size.h / 2));
+    label.setAttribute("text-anchor", "middle"); label.setAttribute("dominant-baseline", "central");
+    label.textContent = f ? "…" : n.image!.linkpath.split("/").pop()!;
+    g.append(box, label);
+    return g;
   }
 
   private drawNode(n: MindNode, b: Box, folded = this.collapsed.has(n)): SVGGElement {
@@ -656,14 +735,17 @@ export class MindmapView extends FileView implements HoverParent {
     rect.setAttribute("width", String(b.w));
     rect.setAttribute("height", String(b.h));
     rect.setAttribute("rx", String(t.rx));
+    // With an image, the text row sits above or below it (node-images decision 3)
+    const st = n.image ? this.stackOf(n, this.textSize(n)) : null;
+    const cy = st?.textCY ?? b.h / 2;
     const text = document.createElementNS(SVG_NS, "text");
     text.setAttribute("x", String(t.padX));
-    text.setAttribute("y", String(b.h / 2));
+    text.setAttribute("y", String(cy));
     text.setAttribute("dominant-baseline", "central");
     const links = findLinks(n.text);
     const pieces = this.labelPieces(n, t.size);
     if (pieces) {
-      g.append(rect, ...this.drawPieces(pieces, links, t.padX, b.h, t));
+      g.append(rect, ...this.drawPieces(pieces, links, t.padX, cy, t));
     } else if (!links.length && !findFootnotes(n.text).length) text.textContent = this.label(n);
     else {
       const box = taskPrefix(n.task);
@@ -671,12 +753,13 @@ export class MindmapView extends FileView implements HoverParent {
       for (const seg of labelSegments(n.text)) this.appendRun(text, seg, links);
     }
     if (!pieces) g.append(rect, text);
+    if (st) g.appendChild(this.drawImage(n, st.img, (b.w - st.img.w) / 2, st.imageY));
 
     if (links.length) {
       const badge = document.createElementNS(SVG_NS, "text");
       badge.addClass("mindmap-studio-link-badge");
       badge.setAttribute("x", String(b.w - t.padX));
-      badge.setAttribute("y", String(b.h / 2));
+      badge.setAttribute("y", String(cy));
       badge.setAttribute("text-anchor", "end");
       badge.setAttribute("dominant-baseline", "central");
       badge.textContent = "↗";
@@ -709,13 +792,13 @@ export class MindmapView extends FileView implements HoverParent {
       const hover = document.createElementNS(SVG_NS, "rect");
       hover.addClass("mm-note-hover");
       hover.setAttribute("x", String(right - glyph - pad));
-      hover.setAttribute("y", String(b.h / 2 - glyph / 2 - pad));
+      hover.setAttribute("y", String(cy - glyph / 2 - pad));
       hover.setAttribute("width", String(glyph + pad * 2));
       hover.setAttribute("height", String(glyph + pad * 2));
       hover.setAttribute("rx", "4");
       const mark = document.createElementNS(SVG_NS, "text");
       mark.setAttribute("x", String(right));
-      mark.setAttribute("y", String(b.h / 2));
+      mark.setAttribute("y", String(cy));
       mark.setAttribute("text-anchor", "end");
       mark.setAttribute("dominant-baseline", "central");
       mark.textContent = NOTE_MARK;
@@ -831,6 +914,51 @@ export class MindmapView extends FileView implements HoverParent {
     }
   }
 
+  /** Paste an image onto the selected node (node-images decision 4); anything else is left alone */
+  private onPaste(e: ClipboardEvent): void {
+    const n = this.selected;
+    if (this.input || !this.root || !n || n.kind === "root") return;
+    const item = [...(e.clipboardData?.items ?? [])].find(i => i.kind === "file" && i.type.startsWith("image/"));
+    const blob = item?.getAsFile();
+    if (!blob) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ext = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace(/\+.*$/, "");
+    void this.attachImage(n, blob, pastedImageName(new Date(), ext));
+  }
+
+  private onFileDragOver(e: DragEvent): void {
+    if (!e.dataTransfer?.types.includes("Files") || !this.nodeAt(e.target)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  }
+
+  /** Drop an image file from the desktop onto a node: same as paste, keeping the file's name */
+  private onFileDrop(e: DragEvent): void {
+    const n = this.nodeAt(e.target);
+    const file = [...(e.dataTransfer?.files ?? [])].find(f => f.type.startsWith("image/"));
+    if (this.input || !n || n.kind === "root" || !file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.select(n);
+    void this.attachImage(n, file, file.name);
+  }
+
+  /** Save the image where Obsidian puts attachments and attach it to the node, keeping the image's place */
+  private async attachImage(n: MindNode, blob: Blob, name: string): Promise<void> {
+    if (!this.file || !this.root) return;
+    const path = pathOf(this.root, n);
+    if (!path) return;
+    try {
+      const dest = await this.app.fileManager.getAvailablePathForAttachment(name, this.file.path);
+      const saved = await this.app.vault.createBinary(dest, await blob.arrayBuffer());
+      const link = this.app.metadataCache.fileToLinktext(saved, this.file.path, true);
+      await this.apply({ type: "setImage", path, expect: n.text, embed: imageEmbed(link) });
+    } catch (err) {
+      new Notice(`Could not save the image: ${String(err)}`);
+    }
+  }
+
   /**
    * Right-click menu (hide-nodes decision 5): on a node other than the root, hide it from the map or show it
    * again; everywhere, the per-tab "Show hidden nodes" toggle.
@@ -857,6 +985,21 @@ export class MindmapView extends FileView implements HoverParent {
         if (n.callout) {
           menu.addItem(i => i.setTitle("Remove callout").setIcon("message-square-x")
             .onClick(() => void this.apply({ type: "setCallout", path, expect: n.text, callout: null })));
+        }
+        // Node images (node-images decision 5)
+        if (n.image) {
+          const img = n.image;
+          const setImg = (embed: string | null, place?: ImagePlace) => void this.apply({ type: "setImage", path, expect: n.text, embed, place });
+          menu.addSeparator();
+          for (const [title, w] of [["Image size: Small", 120], ["Image size: Medium", 240], ["Image size: Large", 400], ["Image size: Original", null]] as const) {
+            menu.addItem(i => i.setTitle(title).setIcon("image").setChecked(img.width === w).onClick(() => setImg(withWidth(img.raw, w))));
+          }
+          if (n.text) {
+            const other: ImagePlace = img.place === "above" ? "below" : "above";
+            menu.addItem(i => i.setTitle(other === "below" ? "Text above image" : "Text below image").setIcon("arrow-up-down")
+              .onClick(() => setImg(img.raw, other)));
+          }
+          menu.addItem(i => i.setTitle("Remove image").setIcon("image-off").onClick(() => setImg(null)));
         }
         menu.addSeparator();
         // A code-line note is off the map by its text, not a comment (skip-code-line-notes decision 3)
