@@ -163,7 +163,9 @@ function rename(note: ParsedNote, n: MindNode, path: Path, newText: string): Edi
   const raw = lines[n.line]!;
   // 「-」後面沒空白的空項目：補一個空白再接文字
   const prefix = t && !/\s$/.test(n.prefix) ? n.prefix + " " : n.prefix;
-  lines[n.line] = prefix + t + n.suffix + eolOf(raw);
+  // An image-only node's suffix can start right at its note link: keep a space before it (fix-image-node-note)
+  const gap = t && n.suffix && !/^\s/.test(n.suffix) ? " " : "";
+  lines[n.line] = prefix + t + gap + n.suffix + eolOf(raw);
   return { ok: true, text: lines.join(""), focus: path };
 }
 

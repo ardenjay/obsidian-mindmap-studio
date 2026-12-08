@@ -123,10 +123,12 @@ function split(n: MindNode, line: string, tail: string): void {
     text = text.slice(li[0].length);
     start += li[0].length;
   }
+  // After a leading image its space is in the prefix: test the note link as if it were still there (fix-image-node-note)
+  const pad = n.image ? 1 : 0;
   // Edge, callout and hide comments and the note link may come in any order at the end of the line
   for (;;) {
-    const k = n.note === null ? NOTE_LINK.exec(text) : null;
-    if (k) { text = text.slice(0, k.index); n.note = k[1]!; continue; }
+    const k = n.note === null ? NOTE_LINK.exec(pad ? ` ${text}` : text) : null;
+    if (k) { text = text.slice(0, Math.max(0, k.index - pad)); n.note = k[1]!; continue; }
     const m = EDGE.exec(text);
     if (m) { text = text.slice(0, m.index); n.edge = m[1]!; continue; }
     const h = HIDE.exec(text);
