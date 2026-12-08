@@ -157,6 +157,20 @@ try {
   check("mindmap-file-view: renaming the note keeps the map and updates title and root",
     fv.renamed.open && fv.renamed.title === "Mindmap: fv-after" && fv.renamed.root === "fv-after", JSON.stringify(fv.renamed));
   check("mindmap-file-view: deleting the note closes the map", fv.closed);
+  const otherRename = await page.evaluate(async () => {
+    const app = window.app;
+    const main = app.workspace.getLeavesOfType("mindmap-studio-view")[0];
+    const rootText = () => main.view.containerEl.querySelector(".mindmap-studio-node.is-root text")?.textContent;
+    const other = await app.vault.create("fv-other.md", "- x\n");
+    const before = rootText();
+    await app.fileManager.renameFile(other, "fv-other-renamed.md");
+    await new Promise(r => setTimeout(r, 400));
+    const after = rootText();
+    await app.vault.delete(app.vault.getAbstractFileByPath("fv-other-renamed.md"));
+    return { before, after };
+  });
+  check("fix-rename-root: renaming another note leaves the map's root alone",
+    otherRename.before === "測試" && otherRename.after === "測試", JSON.stringify(otherRename));
   await sleep(300);
   await sleep(500);
   check("畫出 7 個節點（根＋6）", (await nodes().count()) === 7, `實得 ${await nodes().count()}`);
@@ -322,6 +336,13 @@ try {
   await sleep(600);
   const gone = await page.evaluate(() => !window.app.vault.getAbstractFileByPath("設計.md"));
   check("node-notes: Delete note removes the link and the file", (await read()) === beforeNote && gone, await read());
+  // The note's pane is left empty after the delete and covers part of the map: close it, as a user would
+  await page.evaluate(() => {
+    const ws = window.app.workspace;
+    for (const l of ws.getLeavesOfType("empty")) if (l.getRoot() === ws.rootSplit) l.detach();
+    ws.setActiveLeaf(ws.getLeavesOfType("mindmap-studio-view")[0], { focus: true });
+  });
+  await sleep(300);
 
   // 改字：點選 → F2 → 輸入 → Enter
   await node("訪談").click();

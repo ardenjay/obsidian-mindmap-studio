@@ -180,9 +180,13 @@ export class MindmapView extends FileView implements HoverParent {
     this.stage?.empty();
   }
 
-  /** FileView tracks the new path and tab title; the root shows the note's name, so it follows too */
+  /**
+   * FileView tracks the new path and tab title; the root shows the note's name, so it follows too.
+   * Obsidian calls this for every rename in the vault, so other files are ignored (fix-rename-root).
+   */
   async onRename(file: TFile): Promise<void> {
     await super.onRename(file);
+    if (file !== this.file) return;
     if (this.root) this.root.text = file.basename;
     this.render();
   }
