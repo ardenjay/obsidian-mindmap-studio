@@ -4,9 +4,7 @@
 Open the current note as a mindmap view: the open command, drawing and visual style, pan, zoom and
 fold, staying in sync with the note, left and right placement, and note links in nodes that can open
 another mindmap.
-
 ## Requirements
-
 ### Requirement: 開啟心智圖
 
 外掛 SHALL 提供指令「Open current note as mindmap」（指令 id 帶 `mindmap-studio` 前綴），依設定的開啟位置（右側分割、新分頁或取代目前分頁）開啟心智圖 view，顯示目前作用中的 Markdown 筆記；該筆記已有心智圖 view 時 SHALL 切換過去而不另開。目前沒有開啟 Markdown 筆記時，指令 MUST NOT 可用。
@@ -179,7 +177,8 @@ heading, keeping undo history and fold state.
 
 The mindmap view SHALL be a file view of the note it shows: while it is the active tab, Obsidian's
 active file SHALL be that note, and the tab's "More options" menu SHALL offer Obsidian's file actions
-for it. Renaming the note SHALL keep the map open and update its root text and tab title. Deleting the
+for it. Renaming the note SHALL keep the map open and update its root text and tab title; renaming any other
+file SHALL NOT change the map. Deleting the
 note SHALL close the map. Opening another note from outside the map SHALL open it in Obsidian's
 editor, not as a mindmap.
 
@@ -202,6 +201,11 @@ editor, not as a mindmap.
 
 - **WHEN** the mindmap tab is focused and the user clicks `Other.md` in the file explorer
 - **THEN** `Other.md` opens in the Markdown editor, not as a mindmap
+
+#### Scenario: Rename another note
+
+- **WHEN** the mindmap of `Plan.md` is open and `Other.md` is renamed to `Else.md`
+- **THEN** the map's root still reads `Plan` and nothing else in the map changes
 
 ### Requirement: Remember zoom, position and folds
 
