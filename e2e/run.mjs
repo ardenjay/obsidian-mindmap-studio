@@ -42,7 +42,7 @@ const INITIAL4 = "---\ntags: x\n---\n說明\n# 動作\n" + [1, 2, 3, 4, 5].map(i
 writeFileSync(join(VAULT, NOTE4), INITIAL4);
 // note-links: one map that links to other notes
 const TRIP = "旅行.md";
-const TRIP_TEXT = "- 看 [[行李清單|行李]]\n- [[行程#Day 2]]\n- [[還沒寫]]\n- [[行李清單]] 或 [[行程]]\n- [[地圖.pdf]]\n- 普通\n- [[之後]]\n";
+const TRIP_TEXT = "- 看 [[行李清單|行李]]\n- [[行程#Day 2]]\n- [[還沒寫]]\n- [[行李清單]] 或 [[行程]]\n- [[地圖.pdf]]\n- 普通\n  - 細節\n- [[之後]]\n";
 const SAME = "同頁.md";
 writeFileSync(join(VAULT, SAME), "- 跳 [[#Day 2]]\n# Day 1\n- a\n  - a1\n# Day 2\n- b\n");
 writeFileSync(join(VAULT, TRIP), TRIP_TEXT);
@@ -851,8 +851,9 @@ try {
   await page.mouse.move(svgR.x + svgR.width / 3, svgR.y + svgR.height / 3);
   await page.mouse.wheel(0, -300);
   await sleep(200);
-  const foldHandles = await page.locator(".mindmap-studio-fold").count();
-  if (foldHandles) await page.locator(".mindmap-studio-fold").first().click();
+  // Fold a branch, not the root: folding the root would hide the node followed below
+  const foldHandles = await node("普通").locator(".mindmap-studio-fold").count();
+  if (foldHandles) await node("普通").locator(".mindmap-studio-fold").click();
   await sleep(300);
   const arranged = await mapLook();
   await node("看 行李").click({ modifiers: ["ControlOrMeta"] });
@@ -861,8 +862,12 @@ try {
   const restored = await mapLook();
   check("remember-map-view: Back restores zoom, pan and folds",
     foldHandles > 0 && restored.transform === arranged.transform && restored.nodes === arranged.nodes, JSON.stringify({ foldHandles, arranged, restored }));
-  if (foldHandles) await page.locator(".mindmap-studio-fold").first().click();   // unfold again for the checks below
+  if (foldHandles) await node("普通").locator(".mindmap-studio-fold").click();   // unfold again for the checks below
   await sleep(300);
+  // Zoom back out at the same point, so the nodes used below are on screen again
+  await page.mouse.move(svgR.x + svgR.width / 3, svgR.y + svgR.height / 3);
+  await page.mouse.wheel(0, 300);
+  await sleep(200);
 
   await node("行程 > Day 2").click({ modifiers: ["ControlOrMeta"] });
   await sleep(900);
