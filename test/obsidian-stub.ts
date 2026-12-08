@@ -106,6 +106,17 @@ export function makeLeaf(files: TFile[], editors: (MarkdownView | Deferred)[] = 
       if (leaf.view instanceof MarkdownView) leaf.view.shown = true;
     },
     setActiveLeaf(leaf: unknown) { workspace.activated.push(leaf); },
+    /** A new pane beside `from`; opening a file in it loads a Markdown view, as Obsidian does */
+    splits: [] as EditorLeaf[],
+    createLeafBySplit(_from: unknown, _dir?: string) {
+      const leaf: EditorLeaf & { openFile(f: TFile): Promise<void> } = {
+        view: {}, parent: { pane: "split" },
+        getViewState: () => ({ type: "markdown", state: { file: (leaf.view as MarkdownView).file?.path } }),
+        async openFile(f: TFile) { leaf.view = makeMarkdownView(f, "source", 100); if (!leaves.includes(leaf)) leaves.push(leaf); },
+      };
+      workspace.splits.push(leaf);
+      return leaf;
+    },
   };
   return {
     parent: mapPane,

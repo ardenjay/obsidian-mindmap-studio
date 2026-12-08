@@ -32,6 +32,7 @@ Open a note and run **Mindmap Studio: Open current note as mindmap** from the co
 | Action | Keys / mouse |
 | --- | --- |
 | Select (and jump to it in the open note) | Click, or arrow keys |
+| Edit a node in the note | Right-click it → **Show in editor**: the note opens beside the map (or its tab in another pane comes forward) with the cursor on the node's line |
 | Rename | Double-click or `F2`; `Enter` to save, `Esc` to cancel |
 | Add child / sibling | `Tab` / `Enter` |
 | Delete (with subtree) | `Delete` |

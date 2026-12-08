@@ -971,6 +971,9 @@ export class MindmapView extends FileView implements HoverParent {
     if (n) {
       this.select(n);
       const path = pathOf(this.root, n);
+      // First in the menu, on every node (show-node-in-editor decision 3)
+      menu.addItem(i => i.setTitle("Show in editor").setIcon("pencil-line").onClick(() => void this.showInEditor(n)));
+      menu.addSeparator();
       if (n.kind !== "root" && path) {
         // Node notes (node-notes decision 7)
         if (n.note) {
@@ -1239,12 +1242,30 @@ export class MindmapView extends FileView implements HoverParent {
    * Open a note in the pane split off to the right of the map, reused while it is open, and focus it so the user
    * types at once (node-notes decision 6)
    */
-  private async showNote(file: TFile): Promise<void> {
+  private async showNote(file: TFile): Promise<WorkspaceLeaf> {
     const ws = this.app.workspace;
     let pane = this.noteLeaf;
     if (!pane || !ws.getLeavesOfType("markdown").includes(pane)) pane = this.noteLeaf = ws.createLeafBySplit(this.leaf, "vertical");
     await pane.openFile(file);
     ws.setActiveLeaf(pane, { focus: true });
+    return pane;
+  }
+
+  /**
+   * Show the map's note at n's line, ready to type (show-node-in-editor): a tab of the note in another pane is
+   * brought forward, else the note opens in the notes pane beside the map; then the editors follow n.
+   */
+  private async showInEditor(n: MindNode): Promise<void> {
+    if (!this.file) return;
+    const ws = this.app.workspace, path = this.file.path;
+    const away = ws.getLeavesOfType("markdown").find(l =>
+      (l.getViewState().state as { file?: string } | undefined)?.file === path && l.parent !== this.leaf.parent);
+    let leaf: WorkspaceLeaf;
+    if (away) { await ws.revealLeaf(away); leaf = away; }
+    else leaf = await this.showNote(this.file);
+    await this.followInEditors(n);
+    ws.setActiveLeaf(leaf, { focus: true });
+    if (leaf.view instanceof MarkdownView) leaf.view.editor.focus();
   }
 
   /**
