@@ -95,21 +95,22 @@ export function findSlot(
 }
 
 /**
- * The side a drop pins the dragged node to (pinned-sides decision 5): inside the root, the half the pointer is
- * on; before or after a first-level node, that node's side; otherwise none. A map that only grows to the right
- * records no side.
+ * The side a drop pins the dragged node to (pinned-sides decision 5): when the node becomes a first-level node
+ * (inside the root, or before or after a first-level node), the half of the root the pointer is on; otherwise
+ * none. A map that only grows to the right records no side.
  */
 export function dropSide(
   root: MindNode, boxes: Map<MindNode, Box>, slot: { node: MindNode; position: DropPosition } | null,
   p: { x: number; y: number }, direction: "balanced" | "right",
 ): Side | undefined {
   if (!slot || direction === "right") return undefined;
-  if (slot.node === root && slot.position === "inside") {
-    const rb = boxes.get(root);
-    return rb && p.x < rb.x + rb.w / 2 ? "left" : "right";
-  }
-  if (slot.position !== "inside" && root.children.includes(slot.node)) return boxes.get(slot.node)?.side;
-  return undefined;
+  const becomesFirstLevel = slot.node === root ? slot.position === "inside"
+    : slot.position !== "inside" && root.children.includes(slot.node);
+  if (!becomesFirstLevel) return undefined;
+  // Always the half of the root the pointer is on, never the slot node's side: the slot only fixes the order in
+  // the note, and past the last right node it is "before the first left node" (fix-drop-past-right-end decision 1)
+  const rb = boxes.get(root);
+  return rb && p.x < rb.x + rb.w / 2 ? "left" : "right";
 }
 
 /**

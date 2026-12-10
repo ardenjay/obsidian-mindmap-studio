@@ -12,8 +12,8 @@ then "inside the root" and follows the pointer).
 
 ## What Changes
 
-- A drop before a first-level node on the other side of the root than the pointer — only possible past
-  the last right-side node — pins the dragged node to the pointer's side.
+- The side a node is pinned to after a drop is always the half of the root the pointer is on, never the
+  side of the node it is dropped next to.
 
 ## Capabilities
 

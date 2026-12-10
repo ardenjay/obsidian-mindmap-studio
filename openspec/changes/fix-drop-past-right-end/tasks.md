@@ -1,8 +1,8 @@
 ## 1. dropSide
 
-- [ ] 1.1 Test: before a left node with the pointer on the right half → right; pointer on the left half → left
-- [ ] 1.2 `dropSide` returns the pointer's half when the slot node is on the other half
+- [x] 1.1 Test: before a node on the other half, the pointer's half; RAG Overview end to end (fails on the old code)
+- [x] 1.2 `dropSide` returns the pointer's half for every first-level drop
 
 ## 2. Check
 
-- [ ] 2.1 Unit tests, deploy for the user's test on RAG Overview
+- [x] 2.1 Unit tests, deploy for the user's test on RAG Overview
