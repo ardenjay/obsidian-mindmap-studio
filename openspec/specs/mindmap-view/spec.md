@@ -4,7 +4,9 @@
 Open the current note as a mindmap view: the open command, drawing and visual style, pan, zoom and
 fold, staying in sync with the note, left and right placement, and note links in nodes that can open
 another mindmap.
+
 ## Requirements
+
 ### Requirement: 開啟心智圖
 
 外掛 SHALL 提供指令「Open current note as mindmap」（指令 id 帶 `mindmap-studio` 前綴），依設定的開啟位置（右側分割、新分頁或取代目前分頁）開啟心智圖 view，顯示目前作用中的 Markdown 筆記；該筆記已有心智圖 view 時 SHALL 切換過去而不另開。目前沒有開啟 Markdown 筆記時，指令 MUST NOT 可用。
@@ -97,17 +99,25 @@ view 顯示的筆記被修改（無論來自編輯器、外部同步或本外掛
 
 ### Requirement: 手動固定左右
 
-筆記 frontmatter 的 `mindmap-left`／`mindmap-right` 清單所列的第一層節點（以節點文字對應）SHALL 固定在對應側；其餘第一層節點 SHALL 依筆記順序自動平衡，平衡時計入固定節點的高度。兩個欄位都不存在時，版面 SHALL 與未固定時相同。讀取 SHALL 支援行內清單與區塊清單兩種寫法；對不到節點的項目 SHALL 忽略。
+First-level nodes listed in the frontmatter `mindmap-left` / `mindmap-right` (by node text, inline or block list; unmatched entries ignored) SHALL stay on that side. While any first-level node is pinned, the map SHALL NOT balance by height: an unpinned first-level node SHALL take the side of the nearest first-level node before it, or, with none before it, of the first pinned node after it. With neither field, the layout SHALL be the same as unpinned.
 
 #### Scenario: 固定在右側
 
-- **WHEN** frontmatter 有 `mindmap-right: ["Video"]`，而自動平衡原本會把 Video 放在左側
-- **THEN** Video 顯示在右側，其餘節點自動平衡
+- **WHEN** the frontmatter has `mindmap-right: ["Video"]`, and automatic balancing would put Video on the left
+- **THEN** Video is shown on the right
 
 #### Scenario: 區塊清單寫法
 
-- **WHEN** frontmatter 以 `mindmap-left:` 加下一行 `  - 動作` 的區塊格式記錄
-- **THEN** 動作固定在左側
+- **WHEN** the frontmatter records `mindmap-left:` with the next line `  - 動作` as a block list
+- **THEN** 動作 is pinned on the left
+
+#### Scenario: A node added after pinning
+- **WHEN** Introduction is pinned right, Query Phase and 評估 are pinned left, and the user adds 部署 after 評估
+- **THEN** 部署 is on the left, and folding or unfolding any node does not move it
+
+#### Scenario: A node renamed in the editor
+- **WHEN** a pinned left node is renamed in the editor so that the frontmatter no longer names it, and the node before it is on the right
+- **THEN** it is shown on the right, and folding or unfolding does not move it
 
 ### Requirement: 顯示文字去除行內記號
 
@@ -385,3 +395,20 @@ A list item whose text starts with a code-line reference and a colon SHALL be le
 #### Scenario: Not at the start
 - **WHEN** a list item reads `See Line 4: below` or `Line 3 的 bias`
 - **THEN** it is drawn as usual
+
+### Requirement: Show a node in the editor
+The node menu SHALL offer *Show in editor* on every node. It SHALL show the map's note at that node's
+line with the cursor there and the editor focused: in a tab of the note in another pane when there is
+one, otherwise in the pane beside the map that node notes open in. The map SHALL stay visible.
+
+#### Scenario: Note not open
+- **WHEN** the map of `Plan.md` is open, `Plan.md` is not open in an editor, and the user chooses Show in editor on the node on line 3
+- **THEN** `Plan.md` opens beside the map with the cursor on line 3 and the editor focused
+
+#### Scenario: Note open in another pane
+- **WHEN** `Plan.md` is open in another pane behind another tab
+- **THEN** that tab comes forward with the cursor on the node's line, and no new pane opens
+
+#### Scenario: Note open only in the map's own pane
+- **WHEN** `Plan.md` is open only in a tab of the map's pane
+- **THEN** the note opens beside the map, and the map stays shown
