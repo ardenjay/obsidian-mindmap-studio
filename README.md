@@ -27,7 +27,8 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 
 ## Usage
 
-Open a note and run **Mindmap Studio: Open current note as mindmap** from the command palette, or click the ribbon icon.
+Open a note and run **Mindmap Studio: Open current note as mindmap** from the command palette, or click the ribbon icon. It opens where the *Open in* setting says.
+To turn the note's own tab into the map instead, run **Mindmap Studio: Show current note as mindmap in this tab**.
 
 | Action | Keys / mouse |
 | --- | --- |

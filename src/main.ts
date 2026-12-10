@@ -1,4 +1,4 @@
-import { Plugin, TFile } from "obsidian";
+import { MarkdownView, Plugin, TFile } from "obsidian";
 import { normalizeSettings, type Settings } from "./core/appearance";
 import { RecentMaps } from "./core/recent-maps";
 import { MindmapSettingTab } from "./settings";
@@ -29,6 +29,22 @@ export default class MindmapStudioPlugin extends Plugin {
         const file = this.app.workspace.getActiveFile();
         if (!(file instanceof TFile) || file.extension !== "md") return false;
         if (!checking) void this.open(file);
+        return true;
+      },
+    });
+
+    // 把目前這個筆記分頁直接換成心智圖，不看 openIn 設定（open-in-current-tab）。
+    // 看主編輯區最近用過的分頁，不看焦點：焦點在側欄（例如 Agents 面板）時指令也要在。
+    // 那個分頁已經是心智圖就不提供，不能把圖再換成圖
+    this.addCommand({
+      id: "open-current-note-here",
+      name: "Show current note as mindmap in this tab",
+      checkCallback: checking => {
+        const leaf = this.app.workspace.getMostRecentLeaf();
+        const view = leaf?.view;
+        const file = view instanceof MarkdownView ? view.file : null;
+        if (!leaf || !(file instanceof TFile) || file.extension !== "md") return false;
+        if (!checking) void leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path } });
         return true;
       },
     });

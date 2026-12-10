@@ -5,9 +5,10 @@ setting. The new command must not reuse that path: the user asked for *this* tab
 
 ## Decisions
 
-- **Which tab:** the leaf of the active `MarkdownView` (`workspace.getActiveViewOfType(MarkdownView)`),
-  not `getActiveFile()`. `getActiveFile()` is also set while a map is the active view, and the command
-  must not turn a map into another map.
+- **Which tab:** the most recent leaf of the main area (`workspace.getMostRecentLeaf()`), offered only
+  when it shows a Markdown note. Not the focused view: with focus in a sidebar view (an agent panel, the
+  file explorer) the command must still be offered. Not `getActiveFile()` alone: that is also set while
+  a map is in front, and the command must not turn a map into another map.
 - **Existing maps:** ignored. The command changes the current tab; a map elsewhere stays as it is.
 - **How:** `leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file } })` on that leaf, the same
   state the other command uses, so zoom, folds and recent-map memory behave the same.
