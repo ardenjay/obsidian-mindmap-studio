@@ -2,7 +2,7 @@
 
 ### Requirement: 手動固定左右
 
-First-level nodes listed in the note's frontmatter `mindmap-left` / `mindmap-right` (matched by node text) SHALL stay on that side. While at least one first-level node is pinned, the map SHALL NOT balance by height: an unpinned first-level node SHALL go on the side of the nearest first-level node before it in the note, or, when there is none, of the first pinned node after it. When neither field exists, the layout SHALL be the same as unpinned. Both inline and block lists SHALL be read; entries that match no node SHALL be ignored.
+First-level nodes listed in the frontmatter `mindmap-left` / `mindmap-right` (by node text, inline or block list; unmatched entries ignored) SHALL stay on that side. While any first-level node is pinned, the map SHALL NOT balance by height: an unpinned first-level node SHALL take the side of the nearest first-level node before it, or, with none before it, of the first pinned node after it. With neither field, the layout SHALL be the same as unpinned.
 
 #### Scenario: 固定在右側
 

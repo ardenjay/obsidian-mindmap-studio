@@ -141,12 +141,27 @@ describe("pinned-sides 2.1 固定側", () => {
     expect(run("- a\n- b\n- c\n- d\n", {})).toEqual(["a:right", "b:right", "c:left", "d:left"]);
   });
 
-  it("固定在右的節點留在右；其餘計入它的高度後平衡", () => {
-    expect(run("- a\n- b\n- c\n- d\n", { d: "right" })).toEqual(["a:right", "b:left", "c:left", "d:right"]);
+  it("keep-manual-sides: unpinned nodes take the side of the node before them, not a balance", () => {
+    expect(run("- a\n- b\n", { a: "left" })).toEqual(["a:left", "b:left"]);
+    expect(run("- a\n- b\n- c\n- d\n- e\n", { a: "right", c: "left" })).toEqual(["a:right", "b:right", "c:left", "d:left", "e:left"]);
   });
 
-  it("固定在左的節點留在左", () => {
-    expect(run("- a\n- b\n", { a: "left" })).toEqual(["a:left", "b:right"]);
+  it("keep-manual-sides: unpinned nodes before the first pinned one take its side", () => {
+    expect(run("- a\n- b\n- c\n- d\n", { d: "right" })).toEqual(["a:right", "b:right", "c:right", "d:right"]);
+    expect(run("- a\n- b\n- c\n", { b: "left", c: "right" })).toEqual(["a:left", "b:left", "c:right"]);
+  });
+
+  it("keep-manual-sides: folding or unfolding does not move any node once one is pinned", () => {
+    // RAG Overview after the drag, plus a node added at the end and a node renamed in the editor (no longer pinned)
+    const text = "# Introduction\n- a\n- b\n- c\n# Index\n- d\n# 改名後\n- e\n- f\n- g\n- h\n# 評估\n- i\n# 部署\n";
+    const pins = { Introduction: "right", Index: "right", 評估: "left" } as const;
+    const { root } = parse(text, "n");
+    const sides = (folded: boolean) => {
+      const pos = layout(root, () => leaf, { hGap: 40, vGap: 10 }, n => folded && n !== root, n => pins[n.text as keyof typeof pins]);
+      return root.children.map(c => `${c.text}:${pos.get(c)!.side}`);
+    };
+    expect(sides(true)).toEqual(["Introduction:right", "Index:right", "改名後:right", "評估:left", "部署:left"]);
+    expect(sides(false)).toEqual(sides(true));
   });
 
   it("同一側內仍依筆記順序由上到下", () => {

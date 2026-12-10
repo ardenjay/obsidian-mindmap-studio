@@ -125,17 +125,10 @@ export function layout(
     const k = balanceSplit(kids.map(c => heights.get(c)!), vGap);
     kids.forEach((c, i) => sideOf.set(c, i < k ? "right" : "left"));
   } else {
-    // 有固定的：固定者先放好，未固定者取「前 k 個在右」，k 讓兩側總高度（含固定者）最接近；平手偏右
-    for (const c of kids) { const p = pinned(c); if (p) sideOf.set(c, p); }
-    const total = (cs: MindNode[]) => cs.reduce((a, c) => a + heights.get(c)!, 0) + vGap * Math.max(cs.length - 1, 0);
-    let bestK = 0, bestDiff = Infinity;
-    for (let k = 0; k <= free.length; k++) {
-      const r = kids.filter(c => sideOf.get(c) === "right" || free.indexOf(c) > -1 && free.indexOf(c) < k);
-      const l = kids.filter(c => !r.includes(c));
-      const diff = Math.abs(total(r) - total(l));
-      if (diff <= bestDiff) { bestK = k; bestDiff = diff; }
-    }
-    free.forEach((c, i) => sideOf.set(c, i < bestK ? "right" : "left"));
+    // Something is pinned: no more balancing by height (keep-manual-sides decision 1). An unpinned node takes the
+    // side of the node before it in the note; those before the first pinned node take that node's side.
+    let last: Side = pinned(kids.find(c => pinned(c))!)!;
+    for (const c of kids) { last = pinned(c) ?? last; sideOf.set(c, last); }
   }
   const right = kids.filter(c => sideOf.get(c) === "right"), left = kids.filter(c => sideOf.get(c) === "left");
   const cy = rs.h / 2;
