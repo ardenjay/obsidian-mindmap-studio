@@ -1,6 +1,6 @@
 {
   "name": "obsidian-mindmap-studio",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Editable mindmaps from your notes' headings and lists.",
   "type": "module",
