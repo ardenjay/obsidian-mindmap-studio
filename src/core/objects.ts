@@ -1,5 +1,5 @@
 /**
- * Free images and videos of a map file (free-media) and arrows (map-arrows): reading and writing their block,
+ * Free objects of a map file (free-media, web-on-map) and arrows (map-arrows): reading and writing their block,
  * attaching objects to nodes, and where they are on the map. Pure functions: (text, operation) → new text, as in edit.ts.
  */
 import type { Box } from "./layout";
@@ -7,10 +7,11 @@ import { parse, splitLines, type MindNode } from "./parse";
 import { lift, putBack } from "./object-block";
 import { nodeAt, setNodeId, type EditResult, type Path } from "./edit";
 import { readArrow, ROOT_END, type Heads, type MapArrow } from "./arrows";
+import { isWeb, webLink } from "./web";
 
 export interface MapObject {
   id: string;
-  /** Path to resolve, as written in the block's link */
+  /** Path to resolve, as written in the block's link, or a web address */
   link: string;
   /** Centre, from the root's centre, or from the node's when attached (decision 5) */
   x: number; y: number; w: number; h: number;
@@ -47,6 +48,7 @@ function linkOf(line: string): { id: string | null; link: string } {
   if (!m) return { id: null, link: "" };
   if (m[2] !== undefined) return { id: m[1]!, link: m[2].trim() };
   const url = m[3] ?? m[4] ?? "";
+  if (isWeb(url)) return { id: m[1]!, link: url };          // as given: "%2F" is not "/"
   try { return { id: m[1]!, link: decodeURIComponent(url) }; } catch { return { id: m[1]!, link: url }; }
 }
 
@@ -144,7 +146,7 @@ export function applyObjectOp(text: string, op: ObjectOp): ObjectResult {
   if (op.type === "addObjects") {
     for (const it of op.items) {
       const id = firstFree("m", x => x in b.data || b.head.some(h => h.id === x) || names(b.data, x));
-      b.head.push({ raw: `${id}: [[${it.link}]]`, id, link: it.link });
+      b.head.push({ raw: `${id}: ${isWeb(it.link) ? webLink(it.link) : `[[${it.link}]]`}`, id, link: it.link });
       b.data[id] = place(it);
     }
   } else if (op.type === "addArrow") {

@@ -3,6 +3,7 @@
  * those of other boxes, otherwise to a grid. Pure; `tol` is in map units, and 0 turns snapping off.
  */
 import type { Box } from "./layout";
+import { WEB_MIN } from "./web";
 
 export const GRID = 20;
 const MIN = 24;
@@ -84,6 +85,30 @@ export function snapResize(b: Box, handle: Handle, dx: number, dy: number, targe
   }
   const s = scaleTo(axes[0]!, Math.round(edge(axes[0]!) / GRID) * GRID);
   return { box: s >= smallest(b) ? scaled(b, handle, s) : free, guides: [] };
+}
+
+/** Resizing a web page (web-on-map decision 7): an edge changes one side, a corner both */
+export function resizeFree(b: Box, handle: Handle, dx: number, dy: number, min = WEB_MIN): Box {
+  const w = handle.includes("e") ? b.w + dx : handle.includes("w") ? b.w - dx : b.w;
+  const h = handle.includes("s") ? b.h + dy : handle.includes("n") ? b.h - dy : b.h;
+  const size = { w: round(Math.max(min.w, w)), h: round(Math.max(min.h, h)) };
+  return { x: round(handle.includes("w") ? b.x + b.w - size.w : b.x), y: round(handle.includes("n") ? b.y + b.h - size.h : b.y), ...size };
+}
+
+export function snapFree(b: Box, handle: Handle, dx: number, dy: number, targets: Box[], tol: number): { box: Box; guides: Guide[] } {
+  const free = resizeFree(b, handle, dx, dy);
+  if (!tol) return { box: free, guides: [] };
+  const snap = (axis: "x" | "y", low: boolean, moves: boolean) => {
+    if (!moves) return { by: 0, hit: null };
+    const s = span(free, axis), at = low ? s.lo : s.lo + s.len, hit = nearest([at], targets, axis, tol);
+    return { by: hit ? hit.by : Math.round(at / GRID) * GRID - at, hit };
+  };
+  const x = snap("x", handle.includes("w"), /[ew]/.test(handle)), y = snap("y", handle.includes("n"), /[ns]/.test(handle));
+  const box = resizeFree(free, handle, x.by, y.by);
+  // At the smallest size the edge stays short of what it would have snapped to
+  const reached = (axis: "x" | "y", at: number) => marks(span(box, axis)).some(m => Math.abs(m - at) < 0.01);
+  const guides = ([["x", x.hit], ["y", y.hit]] as const).flatMap(([axis, hit]) => (hit && reached(axis, hit.at) ? [guide(axis, hit.at, box, hit.target)] : []));
+  return { box, guides };
 }
 
 /** The edge or corner of a box within `reach` of a point inside it; null is the middle, for moving */

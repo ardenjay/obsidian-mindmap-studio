@@ -1,5 +1,5 @@
 /**
- * Free images and videos, as HTML over the SVG map with the same pan and zoom (free-media decision 9).
+ * Free images, videos and web pages, as HTML over the SVG map with the same pan and zoom (free-media decision 9).
  * Elements are kept and updated by object id: the map redraws on every change, and recreating a video, or moving it
  * in the DOM, would stop it. So the stacking order is a z-index, not the order of the elements.
  */
@@ -8,6 +8,11 @@ import type { MediaKind } from "../core/media";
 import type { Guide } from "../core/snap";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+/** A page may run, keep its own data, send forms and open windows, but not replace Obsidian's window (web-on-map decision 1) */
+const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation";
+const PLAYER = "https://www.youtube-nocookie.com";
+/** Wait for the map to come to rest before loading what is in view */
+const LOAD_DELAY = 200;
 
 export interface Line { x1: number; y1: number; x2: number; y2: number }
 export interface DrawnObject {
@@ -17,12 +22,17 @@ export interface DrawnObject {
   name: string;
   /** null: the file is missing, or not an image or video */
   src: string | null;
-  kind: MediaKind | null;
+  /** "player": a YouTube video */
+  kind: MediaKind | "web" | "player" | null;
   /** The line to the node it is attached to */
   join: Line | null;
   faded: boolean;
 }
-interface Item { el: HTMLElement; video: HTMLVideoElement | null; key: string }
+interface Item {
+  el: HTMLElement; video: HTMLVideoElement | null; key: string; box: Box;
+  /** A web page: what to load once it comes into view, and then the frame it is in */
+  page: { src: string; player: boolean; frame: HTMLIFrameElement | null } | null;
+}
 
 export class ObjectLayer {
   readonly el: HTMLElement;
@@ -34,8 +44,13 @@ export class ObjectLayer {
   private joinGroup: SVGGElement | null = null;
   private selected: string | null = null;
   private playing: string | null = null;
+  private pan = { x: 0, y: 0 };
+  private zoom = 1;
+  private loading = 0;
+  /** Stops asking a player to start */
+  private endStart: (() => void) | null = null;
 
-  constructor(parent: HTMLElement) {
+  constructor(private readonly parent: HTMLElement) {
     this.el = parent.createDiv({ cls: "mindmap-studio-objects" });
     this.lines = document.createElementNS(SVG_NS, "svg");
     this.lines.addClass("mindmap-studio-object-lines");
@@ -43,6 +58,9 @@ export class ObjectLayer {
   }
 
   transform(pan: { x: number; y: number }, zoom: number): void {
+    this.pan = { ...pan };
+    this.zoom = zoom;
+    this.loadSoon();
     this.el.setCssProps({ "--mm-pan-x": `${pan.x}px`, "--mm-pan-y": `${pan.y}px`, "--mm-zoom": String(zoom) });
   }
 
@@ -62,17 +80,36 @@ export class ObjectLayer {
       item.el.setCssProps({ "--mm-z": String(i + 1) });
       item.el.toggleClass("is-hidden", o.faded);
       item.el.toggleClass("is-selected", o.id === this.selected);
-      this.setBox(item.el, o.box);
+      this.setBox(item, o.box);
       if (o.join) this.joins.set(o.id, o.join);
     });
     this.drawLines();
+    this.loadSoon();
+  }
+
+  /** Load the pages that are in view, shortly; called when the map moves, changes or is shown (web-on-map decision 5) */
+  loadSoon(): void {
+    if (this.loading || ![...this.items.values()].some(i => i.page && !i.page.frame)) return;
+    this.loading = window.setTimeout(() => {
+      this.loading = 0;
+      const w = this.parent.clientWidth, h = this.parent.clientHeight;
+      for (const { el, page, box: b } of this.items.values()) {
+        if (!page || page.frame) continue;
+        const x = this.pan.x + b.x * this.zoom, y = this.pan.y + b.y * this.zoom;
+        if (x >= w || y >= h || x + b.w * this.zoom <= 0 || y + b.h * this.zoom <= 0) continue;
+        const frame = page.frame = el.createEl("iframe", { attr: {
+          sandbox: SANDBOX, allow: "autoplay; fullscreen; encrypted-media; picture-in-picture", referrerpolicy: "strict-origin-when-cross-origin" } });
+        frame.addEventListener("load", () => el.addClass("is-loaded"));
+        frame.src = page.src;
+      }
+    }, LOAD_DELAY);
   }
 
   /** Where an object is while it is dragged; the next `show` puts it where it was saved */
   move(id: string, box: Box, join: Line | null, guides: Guide[]): void {
     const item = this.items.get(id);
     if (!item) return;
-    this.setBox(item.el, box);
+    this.setBox(item, box);
     if (join) this.joins.set(id, join); else this.joins.delete(id);
     this.guides = guides;
     this.drawLines();
@@ -89,18 +126,25 @@ export class ObjectLayer {
     return null;
   }
 
-  /** Whether the event belongs to the controls of the video being played */
+  /** Whether the event belongs to the controls of the video being played; a web page's events never get here */
   inPlayer(target: EventTarget | null): boolean {
     return !!this.playing && target === this.items.get(this.playing)?.video;
   }
 
-  /** Play on the map with the usual controls, which then get the mouse (decision 12); false for anything but a video */
+  /**
+   * Play a video on the map with the usual controls, which then get the mouse (decision 12), or let the mouse into a web
+   * page (web-on-map decision 4); false for anything else
+   */
   play(id: string): boolean {
     const item = this.items.get(id);
-    if (!item?.video) return false;
+    if (!item?.video && !item?.page?.frame) return false;
     this.stop();
     this.playing = id;
     item.el.addClass("is-playing");
+    if (!item.video) {
+      if (item.page?.player) this.startPlayer(item.page.frame!);
+      return true;
+    }
     item.video.controls = true;
     void item.video.play().catch(() => { /* paused again before it began, or cannot be decoded: the placeholder shows it */ });
     return true;
@@ -109,13 +153,44 @@ export class ObjectLayer {
   stop(): void {
     const item = this.playing ? this.items.get(this.playing) : undefined;
     this.playing = null;
-    if (!item?.video) return;
+    this.endStart?.();
+    if (!item) return;
+    item.el.removeClass("is-playing");
+    if (item.page?.player && item.page.frame) this.tell(item.page.frame, "pauseVideo");
+    if (!item.video) return;
     item.video.pause();
     item.video.controls = false;
-    item.el.removeClass("is-playing");
+  }
+
+  /** Commands for YouTube's embedded player, as its iframe API sends them */
+  private tell(frame: HTMLIFrameElement, func: "playVideo" | "pauseVideo"): void {
+    frame.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args: [] }), PLAYER);
+  }
+
+  /** The player ignores commands until it is ready, so ask until it says it plays, for a few seconds at most */
+  private startPlayer(frame: HTMLIFrameElement): void {
+    let left = 20;
+    const done = () => { window.clearInterval(timer); window.removeEventListener("message", heard); this.endStart = null; };
+    const heard = (e: MessageEvent) => {
+      if (e.source !== frame.contentWindow || e.origin !== PLAYER || typeof e.data !== "string") return;
+      // 1 playing, 3 buffering
+      if (/"playerState":[13]\b/.test(e.data)) done();
+    };
+    const ask = () => {
+      if (!left-- || !frame.isConnected) { done(); return; }
+      frame.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1 }), PLAYER);
+      this.tell(frame, "playVideo");
+    };
+    window.addEventListener("message", heard);
+    const timer = window.setInterval(ask, 400);
+    this.endStart = done;
+    ask();
   }
 
   clear(): void {
+    this.stop();
+    window.clearTimeout(this.loading);
+    this.loading = 0;
     this.selected = null;
     this.show([]);
   }
@@ -129,7 +204,7 @@ export class ObjectLayer {
 
   private create(o: DrawnObject, key: string): Item {
     const el = this.el.createDiv({ cls: "mindmap-studio-object" });
-    const item: Item = { el, video: null, key };
+    const item: Item = { el, video: null, key, box: o.box, page: null };
     const missing = () => {
       el.empty();
       item.video = null;
@@ -138,6 +213,12 @@ export class ObjectLayer {
       el.createSpan({ text: o.name });
     };
     if (!o.src || !o.kind) { missing(); return item; }
+    if (o.kind === "web" || o.kind === "player") {
+      el.addClass("is-web");
+      el.createSpan({ text: o.name });
+      item.page = { src: o.src, player: o.kind === "player", frame: null };
+      return item;
+    }
     if (o.kind === "image") {
       const img = el.createEl("img", { attr: { draggable: "false", alt: o.name } });
       img.onerror = missing;
@@ -152,8 +233,9 @@ export class ObjectLayer {
     return item;
   }
 
-  private setBox(el: HTMLElement, b: Box): void {
-    el.setCssProps({ "--mm-x": `${b.x}px`, "--mm-y": `${b.y}px`, "--mm-w": `${b.w}px`, "--mm-h": `${b.h}px` });
+  private setBox(item: Item, b: Box): void {
+    item.box = b;
+    item.el.setCssProps({ "--mm-x": `${b.x}px`, "--mm-y": `${b.y}px`, "--mm-w": `${b.w}px`, "--mm-h": `${b.h}px` });
   }
 
   private drawLines(): void {

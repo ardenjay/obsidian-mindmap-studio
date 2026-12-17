@@ -15,6 +15,7 @@ export class Scope { constructor(_parent?: unknown) {} register() {} }
 export class Menu {}
 export class Notice { constructor(_m?: string) {} }
 export class AbstractInputSuggest { constructor(_app: unknown, _el: unknown) {} }
+export class Modal { constructor(_app: unknown) {} }
 export class FuzzySuggestModal { constructor(_app: unknown) {} setPlaceholder() {} }
 export const normalizePath = (p: string) => p;
 

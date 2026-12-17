@@ -13,7 +13,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 | What it is | Another view of a note you also read and write as text | A file that is a map first, marked `mindmap-studio: map` in its properties |
 | Opening it, or following a link to it | Shows the text; the map opens with a command | Shows the map |
 | Nodes, labels, callouts, images in nodes | Yes, saved in the note | Yes, saved in the map file |
-| Images, videos and arrows anywhere on the map | No, so the note stays free of them | Yes |
+| Images, videos, web pages and arrows anywhere on the map | No, so the note stays free of them | Yes |
 | How to get one | Run **Open current note as mindmap** on any note | Run **Create mindmap from current note**, **Turn current note into a map file** or **Create new mindmap** |
 
 ## Features
@@ -21,7 +21,8 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 - **Any note works.** A note needs no special syntax or frontmatter to be shown as a map. Headings and lists (including numbered lists and `- [ ]` tasks) become nodes; paragraphs, code blocks and tables stay attached to the node above them.
 - **Or a map of its own.** Make a separate map file from a note, so that what you do on the map stays out of the note, or turn the note itself into a map file.
 - **Images and videos anywhere.** On a map file, drop pictures and clips into empty space, as on a whiteboard. Resize them, let them snap into line, play videos in place, or attach one to a node so that it moves and folds with it.
-- **Arrows between anything.** On a map file, draw an arrow from any node, image or video to any other, with a label if you like. The tree does not change.
+- **Web pages and YouTube.** On a map file, paste an address to place the live page or video on the map. Double-click to use it.
+- **Arrows between anything.** On a map file, draw an arrow from any node, image or page to any other, with a label if you like. The tree does not change.
 - **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically.
 - **Edit on the map.** Rename, add, delete, reorder and indent/outdent nodes; undo and redo.
 - **Drag and drop with preview.** Drop on a node's top or bottom edge to insert before or after it, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
@@ -80,14 +81,16 @@ A map file opens as a map wherever you open it: from the file explorer, the quic
 
 It is still an ordinary Markdown file, so links, backlinks and search work. Remove the `mindmap-studio` property to make it a normal note again. **Create mindmap from current note** does not copy node notes (📝): both maps link to the same ones.
 
-### Images and videos on a map file
+### Images, videos and web pages on a map file
 
 | Action | Keys / mouse |
 | --- | --- |
 | Add | Drop an image or video in empty space, from the desktop or the file explorer; paste an image with no node, or only the root, selected; or right-click empty space → **Add image or video…** |
-| Move, resize | Drag its middle, or an edge or corner. It snaps to nodes, other objects and a grid; hold Alt to turn that off |
+| Add a web page or YouTube video | Copy its address and paste it with no node, or only the root, selected; drop a link from a browser in empty space; or right-click empty space → **Add web page…** |
+| Move, resize | Drag its middle, or an edge or corner. It snaps to nodes, other objects and a grid; hold Alt to turn that off. Images and videos keep their shape, a web page can have any |
 | Attach to a node | Right-click it → **Attach to a node…**, then click the node. It then moves, folds and hides with the node; **Detach** undoes it |
 | Play a video | Double-click it; click elsewhere on the map to pause |
+| Use a web page | Double-click it: it gets an outline, and the mouse and keyboard work inside it. Click elsewhere on the map to stop. Until then, dragging moves it and the wheel zooms the map. Right-click → **Open in browser**, **Copy address** |
 | Remove | Select it and press Delete. The file stays in the vault |
 
 Deleting a node also removes what is attached to it from the map; undo brings both back. On the map of an ordinary note, dropping a file in empty space changes nothing and tells you how to get a map file.
@@ -96,7 +99,7 @@ Deleting a node also removes what is attached to it from the map; undo brings bo
 
 | Action | Keys / mouse |
 | --- | --- |
-| Draw | Right-click a node, the root, an image or a video → **Draw arrow to…**, then click what it should point to. `Esc` cancels |
+| Draw | Right-click a node, the root, an image, a video or a web page → **Draw arrow to…**, then click what it should point to. `Esc` cancels |
 | Label | Double-click the arrow; an empty label removes it |
 | Change | Right-click it → **Reverse direction**, **Heads** (end, both, none) |
 | Remove | Click it and press Delete, or right-click → **Remove arrow** |
@@ -151,7 +154,7 @@ A node's image is an ordinary embed at the start or the end of its line; the ord
 - corner ![[corner.png|400]]
 ```
 
-A map file with images, videos or arrows also ends with one block that holds their links, places and sizes, and what each arrow joins. It is a comment, so reading view does not show it. Files are ordinary links there, so renaming or moving them in Obsidian keeps them on the map. The block appears with the first of these and goes with the last. A node that something is attached to, or that an arrow joins, gets an `id` comment on its line:
+A map file with images, videos, web pages or arrows also ends with one block that holds their links, places and sizes, and what each arrow joins. It is a comment, so reading view does not show it. Files are ordinary links there, so renaming or moving them in Obsidian keeps them on the map. The block appears with the first of these and goes with the last. A node that something is attached to, or that an arrow joins, gets an `id` comment on its line:
 
 ````markdown
 - corner %%mindmap: id=n1%%
@@ -159,11 +162,13 @@ A map file with images, videos or arrows also ends with one block that holds the
 %%mindmap-objects
 m1: [[corner.png]]
 m2: [[demo.mp4]]
+m3: [en.wikipedia.org/wiki/Mind_map](<https://en.wikipedia.org/wiki/Mind_map>)
 ```json
 {
 "m1": { "x": 420, "y": -130, "w": 300, "h": 200 },
 "m2": { "node": "n1", "x": 160, "y": 40, "w": 320, "h": 180 },
-"a1": { "from": "n1", "to": "m1", "label": "see" }
+"m3": { "x": -500, "y": 0, "w": 480, "h": 360 },
+"a1": { "from": "n1", "to": "m3", "label": "see" }
 }
 ```
 %%
@@ -174,7 +179,8 @@ You can also type the labels, callouts, `hide` comments and links yourself in th
 ## Notes
 
 - Desktop only.
-- The plugin does not use the network and collects no data.
+- The plugin collects no data, and uses the network only for the web pages and YouTube videos you place on a map file yourself. Each is loaded from its site when it comes into view, as in a browser. Anyone who opens the map file with this plugin loads them too.
+- A web page on a map cannot replace Obsidian's window or read your notes. Some sites may refuse to be shown; **Open in browser** always works.
 - Nodes show plain text; links show their display text.
 - Videos play if Obsidian can decode them. One that it cannot, and a file that is missing, shows as a box with its name.
 

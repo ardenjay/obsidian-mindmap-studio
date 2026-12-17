@@ -37,6 +37,32 @@ async function open(text: string) {
 }
 const settle = () => new Promise(r => setTimeout(r, 10));
 
+describe("web-on-map 3.1 pasting an address", () => {
+  it("with nothing selected it becomes a page where the pointer is", async () => {
+    const { file, paste } = await open(MAP);
+    expect(paste("https://example.com/a").stopped).toBe(true);
+    await settle();
+    expect(readObjects(file.text).objects).toEqual([{ id: "m1", link: "https://example.com/a", x: 450, y: 280, w: 480, h: 360, node: null }]);
+  });
+
+  it("other text, and an address while a node is selected, are left alone", async () => {
+    const { v, file, paste } = await open(MAP);
+    expect(paste("see https://example.com/a").stopped).toBe(false);
+    v.select(v.root.children[0]);
+    expect(paste("https://example.com/a").stopped).toBe(false);
+    await settle();
+    expect(file.text).toBe(MAP);
+  });
+
+  it("an ordinary note is not changed and the user is told why", async () => {
+    const { file, paste } = await open("- a\n");
+    paste("https://example.com/a");
+    await settle();
+    expect(file.text).toBe("- a\n");
+    expect(notices.at(-1)).toContain("map file");
+  });
+});
+
 describe("map-arrows 3.2 drawing and keys", () => {
   it("the click after the menu item makes the arrow and selects it", async () => {
     const { v, file } = await open(MAP);

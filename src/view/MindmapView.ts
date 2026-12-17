@@ -28,9 +28,11 @@ import { isMapFrontmatter, isMapText } from "../core/map-file";
 import { mediaBox, mediaKind, type MediaKind } from "../core/media";
 import { applyObjectOp, arrowEnds, isObjectOp, joinLine, placeObjects, readObjects, relativeTo, type ArrowEnd, type MapObject, type ObjectOp, type Placed } from "../core/objects";
 import { arrowRoute, type Heads, type MapArrow } from "../core/arrows";
-import { handleAt, snapMove, snapResize } from "../core/snap";
+import { handleAt, snapFree, snapMove, snapResize } from "../core/snap";
+import { cardText, isWeb, webAddress, webBox, webSrc } from "../core/web";
 import { MediaModal } from "./MediaModal";
-import { naturalSize, ObjectLayer } from "./ObjectLayer";
+import { WebModal } from "./WebModal";
+import { naturalSize, ObjectLayer, type DrawnObject } from "./ObjectLayer";
 import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
 import { RecentMaps } from "../core/recent-maps";
 import { previewDrop, withPlaceholder } from "../core/preview";
@@ -54,7 +56,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const DRAG_THRESHOLD = 4;
 /** Free objects (free-media): how close, in screen pixels, an edge snaps and can be grabbed for resizing */
 const SNAP_REACH = 6, EDGE_REACH = 8;
-const UNREADABLE = "The data for images, videos and arrows in this map file cannot be read, so it is not changed. Open the file as Markdown to repair the block at its end.";
+const UNREADABLE = "The data for images, web pages and arrows in this map file cannot be read, so it is not changed. Open the file as Markdown to repair the block at its end.";
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
 
@@ -279,6 +281,9 @@ export class MindmapView extends FileView implements HoverParent {
     this.registerEvent(this.app.vault.on("create", media));
     // Rename and delete of the note itself are handled by FileView (onRename; allowNoFile = false closes the tab)
   }
+
+  /** The tab got a size, perhaps its first: web pages may have come into view */
+  onResize(): void { this.layer?.loadSoon(); }
 
   async onClose(): Promise<void> {
     this.input?.remove();
@@ -984,34 +989,47 @@ export class MindmapView extends FileView implements HoverParent {
   }
 
   /**
-   * Paste an image onto the selected node (node-images decision 4), or with no node or only the root selected, on
-   * the map where the pointer is (free-media); anything else is left alone
+   * Paste an image onto the selected node (node-images decision 4), or with no node or only the root selected, an image
+   * (free-media) or a web address (web-on-map) on the map where the pointer is; anything else is left alone
    */
   private onPaste(e: ClipboardEvent): void {
     const n = this.selected;
     if (this.input || !this.root) return;
     const item = [...(e.clipboardData?.items ?? [])].find(i => i.kind === "file" && i.type.startsWith("image/"));
     const blob = item?.getAsFile();
-    if (!blob) return;
+    const onNode = n && n.kind !== "root" ? n : null;
+    const address = blob || onNode ? null : webAddress(e.clipboardData?.getData("text/plain") ?? "");
+    if (!blob && !address) return;
     e.preventDefault();
     e.stopPropagation();
+    const r = this.contentEl.getBoundingClientRect();
+    const p = this.pointer ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 }, at = this.mapPoint(p.x, p.y);
+    if (!blob) { void this.addWeb(address!, at); return; }
     const ext = (blob.type.split("/")[1] ?? "png").replace("jpeg", "jpg").replace(/\+.*$/, "");
     const name = pastedImageName(new Date(), ext);
-    if (n && n.kind !== "root") { void this.attachImage(n, blob, name); return; }
-    const r = this.contentEl.getBoundingClientRect();
-    const at = this.pointer ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    void this.addObjects([{ blob, name }], this.mapPoint(at.x, at.y));
+    if (onNode) void this.attachImage(onNode, blob, name); else void this.addObjects([{ blob, name }], at);
   }
 
-  /** Images and videos dragged from Obsidian's file explorer; dragManager is not in the typed API */
+  /** What is being dragged inside Obsidian; dragManager is not in the typed API */
+  private draggedHere(): { file?: unknown; files?: unknown[] } | null {
+    return (this.app as unknown as { dragManager?: { draggable?: { file?: unknown; files?: unknown[] } | null } }).dragManager?.draggable ?? null;
+  }
+
+  /** Images and videos dragged from Obsidian's file explorer */
   private draggedFiles(): TFile[] {
-    const d = (this.app as unknown as { dragManager?: { draggable?: { file?: unknown; files?: unknown[] } | null } }).dragManager?.draggable;
+    const d = this.draggedHere();
     return [d?.file, ...(d?.files ?? [])].filter((f): f is TFile => f instanceof TFile && mediaKind(f.path) !== null);
   }
 
+  /** A link dragged from a browser (web-on-map), not from inside Obsidian */
+  private dragsLink(e: DragEvent): boolean {
+    return !this.draggedHere() && !!e.dataTransfer?.types.includes("text/uri-list");
+  }
+
   private onFileDragOver(e: DragEvent): void {
-    if (this.input || this.nodeAt(e.target)?.kind === "root") return;
-    if (!e.dataTransfer || !(e.dataTransfer.types.includes("Files") || this.draggedFiles().length)) return;
+    const n = this.nodeAt(e.target);
+    if (this.input || n?.kind === "root" || !e.dataTransfer) return;
+    if (!(e.dataTransfer.types.includes("Files") || this.draggedFiles().length || (!n && this.dragsLink(e)))) return;
     e.preventDefault();
     e.stopPropagation();                               // else Obsidian offers to open the file here
     e.dataTransfer.dropEffect = "copy";
@@ -1019,13 +1037,22 @@ export class MindmapView extends FileView implements HoverParent {
 
   /**
    * Drop files from the desktop or the file explorer: an image on a node becomes the node's image, keeping the
-   * file's name; in empty space, images and videos are placed there (free-media)
+   * file's name; in empty space, images and videos are placed there (free-media), and so is a link from a browser
    */
   private onFileDrop(e: DragEvent): void {
     const n = this.nodeAt(e.target);
     if (this.input || n?.kind === "root") return;
     const own = this.draggedFiles(), dropped = [...(e.dataTransfer?.files ?? [])];
-    if (!own.length && !dropped.length) return;
+    if (!own.length && !dropped.length) {
+      if (n || !this.dragsLink(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // One address per line, after optional comment lines
+      const address = webAddress(e.dataTransfer!.getData("text/uri-list").split(/\r?\n/).find(l => l && !l.startsWith("#")) ?? "");
+      if (address) void this.addWeb(address, this.mapPoint(e.clientX, e.clientY));
+      else new Notice("Only images, videos and web pages can be placed on a map.");
+      return;
+    }
     if (n) {
       const file = dropped.find(f => f.type.startsWith("image/")), image = own.find(f => mediaKind(f.path) === "image");
       if (!file && !image) return;
@@ -1038,7 +1065,7 @@ export class MindmapView extends FileView implements HoverParent {
     e.preventDefault();
     e.stopPropagation();
     const blobs = dropped.filter(f => mediaKind(f.name)).map(f => ({ blob: f, name: f.name }));
-    if (!own.length && !blobs.length) { new Notice("Only images and videos can be placed on a map."); return; }
+    if (!own.length && !blobs.length) { new Notice("Only images, videos and web pages can be placed on a map."); return; }
     void this.addObjects(own.length ? own : blobs, this.mapPoint(e.clientX, e.clientY));
   }
 
@@ -1130,6 +1157,8 @@ export class MindmapView extends FileView implements HoverParent {
       const at = this.mapPoint(e.clientX, e.clientY);
       menu.addItem(i => i.setTitle("Add image or video…").setIcon("image-plus")
         .onClick(() => new MediaModal(this.app, f => void this.addObjects([f], at)).open()));
+      menu.addItem(i => i.setTitle("Add web page…").setIcon("globe")
+        .onClick(() => new WebModal(this.app, address => void this.addWeb(address, at)).open()));
       menu.addSeparator();
     }
     menu.addItem(i => i.setTitle("Show hidden nodes").setIcon("eye").setChecked(this.showHidden)
@@ -1309,7 +1338,7 @@ export class MindmapView extends FileView implements HoverParent {
     window.addEventListener("keydown", esc, true);
   }
 
-  // ── Free images and videos (free-media) ────────────────────────────────────
+  // ── Free images, videos and web pages (free-media, web-on-map) ──────────────
 
   /** A point of the window in map units */
   private mapPoint(x: number, y: number): { x: number; y: number } {
@@ -1325,17 +1354,22 @@ export class MindmapView extends FileView implements HoverParent {
   /** Which file each object shows, as drawn */
   private mediaSig = "";
   private mediaSignature(): string {
-    return this.objects.map(o => this.objectFile(o)?.path ?? "").join("\n");
+    return this.objects.map(o => isWeb(o.link) ? "" : this.objectFile(o)?.path ?? "").join("\n");
   }
 
   private drawObjects(boxes: Map<MindNode, Box>): void {
     this.mediaSig = this.mediaSignature();
-    this.layer?.show(this.objects.flatMap(o => {
+    this.layer?.show(this.objects.flatMap((o): DrawnObject[] => {
       const p = this.placed.get(o.id);
       if (!p) return [];
-      const f = this.objectFile(o), kind = f && mediaKind(f.path), nb = p.node && boxes.get(p.node);
-      return [{ id: o.id, box: p.box, name: o.link.split("/").pop()!, src: f && kind ? this.app.vault.getResourcePath(f) : null, kind,
-                join: nb ? joinLine(nb, p.box) : null, faded: !!p.node && this.faded.has(p.node) }];
+      const nb = p.node && boxes.get(p.node);
+      const common = { id: o.id, box: p.box, join: nb ? joinLine(nb, p.box) : null, faded: !!p.node && this.faded.has(p.node) };
+      if (isWeb(o.link)) {
+        const { src, player } = webSrc(o.link);
+        return [{ ...common, name: cardText(o.link), src, kind: player ? "player" : "web" }];
+      }
+      const f = this.objectFile(o), kind = f && mediaKind(f.path);
+      return [{ ...common, name: o.link.split("/").pop()!, src: f && kind ? this.app.vault.getResourcePath(f) : null, kind }];
     }));
     this.layer?.select(this.selectedObject);
   }
@@ -1346,14 +1380,20 @@ export class MindmapView extends FileView implements HoverParent {
     this.layer?.select(id);
   }
 
+  /** Whether things can be placed on this map; says why not */
+  private canPlace(): boolean {
+    if (!this.file || !this.root) return false;
+    if (!this.isMap) {
+      new Notice("Images, videos and web pages can only be placed on a map file. Run “Turn current note into a map file”, or “Create mindmap from current note” to keep the note and make a separate map.");
+      return false;
+    }
+    if (readObjects(this.text).broken) { new Notice(UNREADABLE); return false; }
+    return true;
+  }
+
   /** Place files on the map, each a step further; in one undoable edit */
   private async addObjects(files: (TFile | { blob: Blob; name: string })[], at: { x: number; y: number }): Promise<void> {
-    if (!this.file || !this.root) return;
-    if (!this.isMap) {
-      new Notice("Images and videos can only be placed on a map file. Run “Turn current note into a map file”, or “Create mindmap from current note” to keep the note and make a separate map.");
-      return;
-    }
-    if (readObjects(this.text).broken) { new Notice(UNREADABLE); return; }
+    if (!this.canPlace()) return;
     const map = this.file;
     try {
       const added: { link: string; size: { w: number; h: number } }[] = [];
@@ -1363,17 +1403,25 @@ export class MindmapView extends FileView implements HoverParent {
         added.push({ link: this.linkTo(file), size: mediaBox(kind, await naturalSize(this.app.vault.getResourcePath(file), kind)) });
       }
       // Reading the files takes a moment; the tab may show another note by now
-      const rb = this.root && this.boxes.get(this.root);
-      if (this.file !== map || !rb) return;
-      const items = added.map(({ link, size }, i) =>
-        ({ link, ...relativeTo({ x: at.x - size.w / 2 + i * 30, y: at.y - size.h / 2 + i * 30, ...size }, rb), ...size }));
-      if (await this.apply({ type: "addObjects", items })) {
-        const last = this.objects[this.objects.length - 1];
-        if (last) this.selectObject(last.id);
-      }
+      if (this.file === map) await this.placeItems(added, at);
     } catch (err) {
       new Notice(`Could not add the file: ${String(err)}`);
     }
+  }
+
+  /** A web page or YouTube video (web-on-map) */
+  private async addWeb(address: string, at: { x: number; y: number }): Promise<void> {
+    if (this.canPlace()) await this.placeItems([{ link: address, size: webBox(address) }], at);
+  }
+
+  private async placeItems(added: { link: string; size: { w: number; h: number } }[], at: { x: number; y: number }): Promise<void> {
+    const rb = this.root && this.boxes.get(this.root);
+    if (!rb || !added.length) return;
+    const items = added.map(({ link, size }, i) =>
+      ({ link, ...relativeTo({ x: at.x - size.w / 2 + i * 30, y: at.y - size.h / 2 + i * 30, ...size }, rb), ...size }));
+    if (!await this.apply({ type: "addObjects", items })) return;
+    const last = this.objects[this.objects.length - 1];
+    if (last) this.selectObject(last.id);
   }
 
   private onObjectHover(e: MouseEvent): void {
@@ -1402,6 +1450,8 @@ export class MindmapView extends FileView implements HoverParent {
     const r = this.svg.getBoundingClientRect(), a = this.mapPoint(r.left, r.top), z = this.mapPoint(r.right, r.bottom);
     const targets = [...this.boxes.values(), ...[...this.placed].filter(([k]) => k !== id).map(([, p]) => p.box)]
       .filter(b => b.x < z.x && b.x + b.w > a.x && b.y < z.y && b.y + b.h > a.y);
+    // A page can have any shape; a picture or a player keeps its own (web-on-map decision 7)
+    const link = this.objects.find(o => o.id === id)?.link ?? "", resize = isWeb(link) && !webSrc(link).player ? snapFree : snapResize;
     let dragging = false, box = from.box;
 
     const move = (ev: MouseEvent) => {
@@ -1410,7 +1460,7 @@ export class MindmapView extends FileView implements HoverParent {
       dragging = true;
       this.dragging = true;
       const mx = dx / this.zoom, my = dy / this.zoom, tol = ev.altKey ? 0 : SNAP_REACH / this.zoom;
-      const next = handle ? snapResize(from.box, handle, mx, my, targets, tol)
+      const next = handle ? resize(from.box, handle, mx, my, targets, tol)
         : snapMove({ ...from.box, x: from.box.x + mx, y: from.box.y + my }, targets, tol);
       box = next.box;
       layer.move(id, box, from.node ? joinLine(anchor, box) : null, next.guides);
@@ -1445,7 +1495,14 @@ export class MindmapView extends FileView implements HoverParent {
     e.preventDefault();
     e.stopPropagation();
     this.selectObject(o.id);
-    const menu = new Menu(), rb = this.boxes.get(this.root)!, file = this.objectFile(o);
+    const menu = new Menu(), rb = this.boxes.get(this.root)!, file = isWeb(o.link) ? null : this.objectFile(o);
+    if (isWeb(o.link)) {
+      const { player } = webSrc(o.link);
+      menu.addItem(i => i.setTitle(player ? "Play" : "Use page").setIcon(player ? "play" : "mouse-pointer-click").onClick(() => void this.layer?.play(o.id)));
+      menu.addItem(i => i.setTitle("Open in browser").setIcon("external-link").onClick(() => void window.open(o.link)));
+      menu.addItem(i => i.setTitle("Copy address").setIcon("copy").onClick(() => void navigator.clipboard.writeText(o.link)));
+      menu.addSeparator();
+    }
     if (file && mediaKind(file.path) === "video") {
       menu.addItem(i => i.setTitle("Play").setIcon("play").onClick(() => void this.layer?.play(o.id)));
     }

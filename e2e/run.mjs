@@ -6,6 +6,7 @@
  *   npm run e2e            （OBSIDIAN_APPIMAGE 可指定 AppImage 路徑）
  */
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1654,13 +1655,147 @@ try {
   await sleep(700);
   check("map-arrows: one undo brings the branch and the arrow back", (await readF(AR)) === before, await readF(AR));
 
-  // The map of an ordinary note has none
+  // ── web-on-map ──────────────────────────────────────────────────────────────
+  const asked = [];
+  const site = createServer((req, res) => {
+    asked.push(req.url);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end(`<title>t</title><body style="margin:0;height:3000px;background:#eef"><h1>${req.url}</h1><button id="b" style="width:200px;height:60px" onclick="this.textContent=(+this.textContent||0)+1">0</button>
+      <script>try { top.location.href = "http://127.0.0.1/stolen"; window.went = "yes"; } catch (e) { window.went = e.name; } window.hasNode = typeof require + typeof process;</script>`);
+  });
+  await new Promise(done => site.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${site.address().port}`;
+  const WB = "網頁.md", WB_TEXT = "---\nmindmap-studio: map\n---\n- 甲\n- 乙\n";
+  await openMap(WB, WB_TEXT);
+  const pasteText = t => page.evaluate(t => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", t);
+    window.fmLeaf.view.contentEl.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, t);
+  const frameOf = path => page.frames().find(f => f.url() === base + path);
+  await page.mouse.click(at(0, 330).x, at(0, 330).y);
+  await page.mouse.move(at(-330, 0).x, at(-330, 0).y);
+  await pasteText("see " + base + "/a");
+  await pasteText(base + "/a?x=%2F(1)");
+  await sleep(1800);
+  o = await objs();
+  check("web-on-map: a pasted address becomes a page at the pointer; other text does not", o.length === 1 && Math.abs(mid(o[0]).x - at(-330, 0).x) < 2 && Math.abs(o[0].w - 480) < 1 && Math.abs(o[0].h - 360) < 1 &&
+    (await readF(WB)).includes(`](<${base}/a?x=%2F(1)>)`) && o[0].cls.includes("is-loaded"), JSON.stringify({ o, t: await readF(WB) }));
+  const fr = frameOf("/a?x=%2F(1)");
+  const inside = fr ? await fr.evaluate(() => ({ went: window.went, node: window.hasNode })) : null;
+  check("web-on-map: the page runs, but cannot replace Obsidian's window or reach Node", inside?.went === "SecurityError" && inside.node === "undefinedundefined" && page.url().includes("index.html"), JSON.stringify(inside));
+
+  const zoomNow = () => page.evaluate(() => window.fmLeaf.view.zoom);
+  await page.mouse.move(mid(o[0]).x, mid(o[0]).y);
+  await page.mouse.wheel(0, 100);
+  await sleep(300);
+  const z1 = await zoomNow();
+  await centre();
+  check("web-on-map: the wheel over a page zooms the map", z1 < 1, String(z1));
+  await drag(mid(o[0]), { x: mid(o[0]).x - 40, y: mid(o[0]).y + 60 }, { alt: true });
+  o2 = await objs();
+  check("web-on-map: dragging moves it, without loading it again", Math.abs(o2[0].x - o[0].x + 40) < 1 && Math.abs(o2[0].y - o[0].y - 60) < 1 && asked.filter(u => u.startsWith("/a")).length === 1, JSON.stringify({ o, o2, asked }));
+  await drag({ x: o2[0].x + o2[0].w - 3, y: mid(o2[0]).y }, { x: o2[0].x + o2[0].w - 83, y: mid(o2[0]).y }, { alt: true });
+  o = await objs();
+  check("web-on-map: the right edge changes only the width", Math.abs(o[0].w - 400) < 1.5 && Math.abs(o[0].h - 360) < 1 && Math.abs(o[0].x - o2[0].x) < 1, JSON.stringify(o));
+
+  before = await readF(WB);
+  await page.mouse.dblclick(mid(o[0]).x, mid(o[0]).y + 50);
+  await sleep(300);
+  const active = (await objs())[0].cls.includes("is-playing"), btn = await fr.locator("#b").boundingBox();
+  await page.mouse.click(btn.x + 50, btn.y + 20);
+  await page.mouse.wheel(0, 100);
+  await sleep(400);
+  const used = await fr.evaluate(() => ({ n: document.getElementById("b").textContent, y: window.scrollY }));
+  await page.screenshot({ path: join(SHOTS, "web-on-map-active.png") });
+  check("web-on-map: after a double-click the page takes clicks and the wheel", active && used.n === "1" && used.y > 0 && (await zoomNow()) === 1 && (await readF(WB)) === before, JSON.stringify({ active, used, btn }));
+  await page.mouse.click(at(0, 330).x, at(0, 330).y);
+  await sleep(200);
+  const still = !(await objs())[0].cls.includes("is-playing");
+  await page.mouse.click(btn.x + 50, btn.y + 20);
+  check("web-on-map: a click elsewhere gives the mouse back to the map", still && (await fr.evaluate(() => document.getElementById("b").textContent)) === "1" && (await objs())[0].cls.includes("is-selected"));
+
+  // The dialog
+  await page.mouse.click(at(260, -280).x, at(260, -280).y, { button: "right" });
+  await menuItem("Add web page…").click();
+  await sleep(500);
+  await page.keyboard.type("hello");
+  await page.keyboard.press("Enter");
+  const told = await page.locator(".mindmap-studio-modal-problem").textContent();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(base + "/b");
+  await page.keyboard.press("Enter");
+  await sleep(1500);
+  o = await objs();
+  check("web-on-map: Add web page… refuses what is not an address, then places the page", told.includes("web address") && o.length === 2 && o[1].cls.includes("is-loaded") && (await page.locator(".modal").count()) === 0, JSON.stringify({ told, o }));
+  await page.mouse.click(mid(o[1]).x, mid(o[1]).y, { button: "right" });
+  const items = await page.locator(".menu-item-title").allTextContents();
+  await page.keyboard.press("Escape");
+  check("web-on-map: the menu of a page", ["Use page", "Open in browser", "Copy address", "Draw arrow to…", "Attach to a node…", "Remove from map"].every(t => items.includes(t)) && !items.includes("Open file"), items.join());
+
+  // Out of view: not loaded until it comes into view
+  await page.evaluate(async ([p, url]) => {
+    await window.app.vault.process(window.app.vault.getAbstractFileByPath(p), t => t.replace("```json\n{\n", `m9: [far](<${url}>)\n$&"m9": { "x": 4000, "y": 0, "w": 480, "h": 360 },\n`));
+  }, [WB, base + "/far"]);
+  await sleep(1500);
+  const early = asked.includes("/far"), card = (await objs()).find(x => x.text.includes("/far"));
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.pan = { ...v.pan, x: v.pan.x - 4000 }; v.applyTransform(); });
+  await sleep(1200);
+  check("web-on-map: a page out of view loads when it comes into view", !early && !!card && asked.includes("/far"), JSON.stringify({ early, card, asked }));
+  await centre();
+
+  // YouTube, dropped as a link from a browser; played only when the network is there
+  await page.evaluate(async ([p, url]) => {
+    const dt = new DataTransfer();
+    dt.setData("text/uri-list", url);
+    const el = document.elementFromPoint(p.x, p.y);
+    const fire = t => el.dispatchEvent(new DragEvent(t, { dataTransfer: dt, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
+    window.states = [];
+    window.addEventListener("message", e => { const m = /"playerState":(-?\d)/.exec(String(e.data)); if (m && e.origin.includes("youtube")) window.states.push(+m[1]); });
+    fire("dragover");
+    fire("drop");
+  }, [at(300, 270), "https://youtu.be/aqz-KE-bpKQ?t=30"]);
+  await sleep(1000);
+  o = await objs();
+  const yt = await fmRoot.evaluate(el => [...el.querySelectorAll("iframe")].map(f => f.src).find(u => u.includes("youtube")));
+  check("web-on-map: a dropped YouTube link becomes its player, and the block keeps the address", yt?.startsWith("https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?") && yt.includes("start=30") &&
+    (await readF(WB)).includes("(<https://youtu.be/aqz-KE-bpKQ?t=30>)") && Math.abs(o.at(-1).w - 320) < 1 && Math.abs(o.at(-1).h - 180) < 1, JSON.stringify({ yt, o }));
+  if (await fetch("https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ", { signal: AbortSignal.timeout(8000) }).then(x => x.ok, () => false)) {
+    await sleep(3000);
+    const quiet = await page.evaluate(() => window.states.length);
+    await page.mouse.dblclick(mid(o.at(-1)).x, mid(o.at(-1)).y);
+    await sleep(7000);
+    const played = await page.evaluate(() => window.states.at(-1));
+    await page.screenshot({ path: join(SHOTS, "web-on-map.png") });
+    await page.mouse.click(at(0, 330).x, at(0, 330).y);
+    await sleep(1500);
+    const paused = await page.evaluate(() => window.states.at(-1));
+    check("web-on-map: double-click plays the video, a click elsewhere pauses it", quiet === 0 && played === 1 && paused === 2, JSON.stringify({ quiet, played, paused, all: await page.evaluate(() => window.states) }));
+  } else console.log("- web-on-map: YouTube cannot be reached, playing not checked");
+
+  before = await readF(WB);
+  await page.mouse.click(mid(o[0]).x, mid(o[0]).y);
+  await page.keyboard.press("Delete");
+  await sleep(700);
+  check("web-on-map: Delete removes the page", (await objs()).length === 3 && !(await readF(WB)).includes("/a?x="), await readF(WB));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(700);
+  check("web-on-map: undo brings it back", (await readF(WB)) === before);
+
+  // The map of an ordinary note has neither
   await page.evaluate(async p => { await window.fmLeaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: p } }); }, PLAIN);
   await sleep(900);
   await fmNode("海邊").click({ button: "right" });
   const plainItems = await page.locator(".menu-item-title").allTextContents();
   await page.keyboard.press("Escape");
-  check("map-arrows: an ordinary note's map has no arrows", !plainItems.includes("Draw arrow to…") && plainItems.includes("Show in editor") && (await readF(PLAIN)) === plainText, plainItems.join());
+  await page.mouse.click(at(0, 330).x, at(0, 330).y);
+  await page.evaluate(() => document.querySelectorAll(".notice").forEach(n => n.remove()));
+  await pasteText(base + "/no");
+  await sleep(700);
+  check("an ordinary note's map: no arrows, and an address is not placed", !plainItems.includes("Draw arrow to…") && plainItems.includes("Show in editor") && (await readF(PLAIN)) === plainText &&
+    (await page.evaluate(() => [...document.querySelectorAll(".notice")].some(n => n.textContent.includes("map file")))), plainItems.join());
+  site.close();
+  site.closeAllConnections();
 
   await page.evaluate(async () => { window.fmLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
   await sleep(500);
