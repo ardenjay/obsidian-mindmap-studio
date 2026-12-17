@@ -23,9 +23,9 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 - **Images and videos anywhere.** On a map file, drop pictures and clips into empty space, as on a whiteboard. Resize them, let them snap into line, play videos in place, or attach one to a node so that it moves and folds with it.
 - **Web pages and YouTube.** On a map file, paste an address to place the live page or video on the map. Double-click to use it.
 - **Arrows between anything.** On a map file, draw an arrow from any node, image or page to any other, with a label if you like. The tree does not change.
-- **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically. They follow the note clockwise: top right, bottom right, bottom left, top left.
+- **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically. They follow the note clockwise: top right, bottom right, bottom left, top left. Below them, children go from top to bottom on both sides.
 - **Edit on the map.** Rename, add, delete, reorder and indent/outdent nodes; undo and redo.
-- **Drag and drop with preview.** Drop on a node's top or bottom edge to insert before or after it, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
+- **Drag and drop with preview.** Drop on a node's top or bottom edge to place it above or below, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
 - **Drag to the other side.** Dragging a top-level node to the left or right keeps it there, and automatic balancing stops: every other top-level node stays on the side it is on.
 - **Minimal diffs.** Only the edited lines change; list markers, indentation and blank lines elsewhere are preserved.
 - **Stays in sync.** Edits in the editor update the map immediately.
@@ -49,7 +49,7 @@ To show the map in the note's own tab instead, run **Mindmap Studio: Show curren
 | Select (and jump to it in the open note) | Click, or arrow keys |
 | Edit a node in the note | Right-click it → **Show in editor**: the note opens beside the map (or its tab in another pane comes forward) with the cursor on the node's line |
 | Rename | Double-click or `F2`; `Enter` to save, `Esc` to cancel |
-| Add child / sibling | `Tab` / `Enter` |
+| Add child / sibling | `Tab` / `Enter`. The sibling comes next in the note: below the node, or above it for a top-level node on the left |
 | Delete (with subtree) | `Delete` |
 | Move up / down | `Alt` + `↑` / `↓` |
 | Indent / outdent | `Alt` + `→` / `←` |
