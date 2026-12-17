@@ -181,12 +181,16 @@ describe("map-arrows 2.1 routes", () => {
     for (const b of [root, jia, ding]) expect(crosses(r, b)).toBe(false);
   });
 
-  it("is quick on a large map", () => {
-    const others = Array.from({ length: 300 }, (_, i) => box((i % 12) * 160, Math.floor(i / 12) * 50));
-    const start = performance.now();
-    for (let i = 0; i < 20; i++) arrowRoute(others[i]!, others[299 - i]!, null, others.filter((_, k) => k !== i && k !== 299 - i));
-    const ms = performance.now() - start;
-    expect(ms).toBeLessThan(400);
+  it("gives up early on costly curves, so a large map stays quick", () => {
+    // Counted, not timed: how fast the machine is must not decide. Each check of a point against a box reads its x.
+    let reads = 0;
+    const others = Array.from({ length: 300 }, (_, i) => {
+      const b = box((i % 12) * 160, Math.floor(i / 12) * 50);
+      return { ...b, get x() { reads++; return b.x; } };
+    });
+    for (let i = 0; i < 5; i++) arrowRoute(others[i]!, others[299 - i]!, null, others.filter((_, k) => k !== i && k !== 299 - i));
+    // 20 million now; 32 million when every curve is checked to its end
+    expect(reads).toBeLessThan(26e6);
   });
 
   it("stays as short as it can: nothing in the way changes nothing", () => {
