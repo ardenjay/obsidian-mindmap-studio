@@ -840,9 +840,46 @@ try {
   await node("看 行李").click();
   await sleep(300);
   check("note-links：單擊只選取，不跳轉", JSON.stringify(await mmFile()) === JSON.stringify([TRIP]) && await node("看 行李").evaluate(g => g.classList.contains("is-selected")));
+
+  // links-open-notes-as-text: an ordinary note opens as text, at the heading; Back shows the map again
+  const shownNote = () => page.evaluate(() => {
+    const v = window.linkLeaf.view;
+    return { type: v.getViewType(), file: v.file?.path, line: v.editor?.getCursor().line };
+  });
+  const backHere = async () => {
+    await page.evaluate(() => { window.app.workspace.setActiveLeaf(window.linkLeaf, { focus: true }); window.app.commands.executeCommandById("app:go-back"); });
+    await sleep(700);
+  };
+  await page.evaluate(() => { window.linkLeaf = window.app.workspace.getLeavesOfType("mindmap-studio-view")[0]; });
   await node("看 行李").click({ modifiers: ["ControlOrMeta"] });
   await sleep(800);
-  check("note-links：Ctrl/Cmd+點在同一個分頁開成目標的心智圖", JSON.stringify(await mmFile()) === JSON.stringify(["行李清單.md"]) && (await node("護照").count()) === 1,
+  let note = await shownNote();
+  check("links-open-notes-as-text: a link to an ordinary note opens its text in the same tab", note.type === "markdown" && note.file === "行李清單.md", JSON.stringify(note));
+  await backHere();
+  note = await shownNote();
+  check("links-open-notes-as-text: Back shows the map again", note.type === "mindmap-studio-view" && note.file === TRIP, JSON.stringify(note));
+  await node("行程 > Day 2").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(900);
+  note = await shownNote();
+  check("links-open-notes-as-text: a heading link opens the text at the heading", note.type === "markdown" && note.file === "行程.md" && note.line === 7, JSON.stringify(note));
+  await backHere();
+  await node("看 行李").click({ modifiers: ["ControlOrMeta", "Shift"] });
+  await sleep(900);
+  const inTab = await page.evaluate(() => window.app.workspace.getLeavesOfType("markdown").filter(l => l !== window.linkLeaf && l.view.file?.path === "行李清單.md").map(l => { l.detach(); return 1; }).length);
+  note = await shownNote();
+  check("links-open-notes-as-text: in a new tab too, the map stays", inTab === 1 && note.type === "mindmap-studio-view", JSON.stringify({ inTab, note }));
+
+  // From here the two targets are map files, and open as maps
+  const targets = ["行李清單.md", "行程.md"];
+  const targetTexts = await page.evaluate(ps => Promise.all(ps.map(p => window.app.vault.adapter.read(p))), targets);
+  const writeTargets = async texts => {
+    await page.evaluate(async ([ps, ts]) => { for (const [i, p] of ps.entries()) await window.app.vault.modify(window.app.vault.getAbstractFileByPath(p), ts[i]); }, [targets, texts]);
+    await sleep(1200);
+  };
+  await writeTargets(targetTexts.map(t => `---\nmindmap-studio: map\n---\n${t}`));
+  await node("看 行李").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(800);
+  check("note-links：Ctrl/Cmd+點在同一個分頁開成目標的心智圖（目標是心智圖檔）", JSON.stringify(await mmFile()) === JSON.stringify(["行李清單.md"]) && (await node("護照").count()) === 1,
     JSON.stringify(await mmFile()));
   await back();
   check("note-links：上一頁回到原本的心智圖", JSON.stringify(await mmFile()) === JSON.stringify([TRIP]), JSON.stringify(await mmFile()));
@@ -920,8 +957,9 @@ try {
   await node("還沒寫").click({ modifiers: ["ControlOrMeta"] });
   await sleep(1000);
   const created = await page.evaluate(() => !!window.app.vault.getAbstractFileByPath("還沒寫.md"));
-  check("note-links：連到不存在的筆記會建立它並開成心智圖", created && JSON.stringify(await mmFile()) === JSON.stringify(["還沒寫.md"]), JSON.stringify(await mmFile()));
-  await back();
+  note = await shownNote();
+  check("links-open-notes-as-text: a link to a missing note creates it and opens its text", created && note.type === "markdown" && note.file === "還沒寫.md", JSON.stringify(note));
+  await backHere();
 
   // autocomplete
   await node("普通").click();
@@ -949,6 +987,7 @@ try {
     await window.app.workspace.getLeavesOfType("mindmap-studio-view")[0].setViewState({ type: "mindmap-studio-view", state: { file: p } });
   }, TRIP);
   await sleep(500);
+  await writeTargets(targetTexts);                     // ordinary notes again for the checks below
 
   const laterUnresolved = () => page.locator(".mindmap-studio-node tspan.mindmap-studio-link.is-unresolved", { hasText: "之後" }).count();
   const wasUnresolved = await laterUnresolved();

@@ -24,7 +24,7 @@ import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
 import { asMarkdown } from "./open-map-files";
 import { flashLines } from "./flash-effects";
 import type { EditorView } from "@codemirror/view";
-import { isMapText } from "../core/map-file";
+import { isMapFrontmatter, isMapText } from "../core/map-file";
 import { mediaBox, mediaKind, type MediaKind } from "../core/media";
 import { applyObjectOp, isObjectOp, joinLine, placeObjects, readObjects, relativeTo, type MapObject, type ObjectOp, type Placed } from "../core/objects";
 import { handleAt, snapMove, snapResize } from "../core/snap";
@@ -1654,7 +1654,7 @@ export class MindmapView extends FileView implements HoverParent {
     menu.showAtMouseEvent(e);
   }
 
-  /** Open a link's target as a mindmap (Markdown) or with Obsidian's viewer (anything else) */
+  /** Open a link's target: a map file as a mindmap, anything else the way Obsidian does (links-open-notes-as-text) */
   private async follow(l: Link, newTab: boolean): Promise<void> {
     let dest = this.resolve(l);
     if (!dest) dest = await this.createNote(l.linkpath);
@@ -1662,7 +1662,10 @@ export class MindmapView extends FileView implements HoverParent {
     // A heading in the note already shown: just reveal it, keeping undo history and folds
     if (!newTab && dest === this.file) { if (l.subpath) this.reveal(l.subpath); return; }
     const leaf = newTab ? this.app.workspace.getLeaf("tab") : this.leaf;
-    if (dest.extension !== "md") { await leaf.openFile(dest); return; }
+    if (!isMapFrontmatter(this.app.metadataCache.getFileCache(dest)?.frontmatter)) {
+      await leaf.openFile(dest, l.subpath ? { eState: { subpath: l.subpath } } : undefined);
+      return;
+    }
     // The target's last zoom, position and folds this session; a heading is still revealed (remember-map-per-note)
     const state = { file: dest.path, subpath: l.subpath || undefined, ...this.memory.recall(dest.path) };
     await leaf.setViewState({ type: VIEW_TYPE, active: true, state });

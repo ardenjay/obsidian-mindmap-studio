@@ -11,7 +11,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 | | Map of a note | Map file |
 | --- | --- | --- |
 | What it is | Another view of a note you also read and write as text | A file that is a map first, marked `mindmap-studio: map` in its properties |
-| Opening it | Shows the text; the map opens with a command | Shows the map |
+| Opening it, or following a link to it | Shows the text; the map opens with a command | Shows the map |
 | Nodes, labels, callouts, images in nodes | Yes, saved in the note | Yes, saved in the map file |
 | Images and videos anywhere on the map | No, so the note stays free of them | Yes |
 | How to get one | Run **Open current note as mindmap** on any note | Run **Create mindmap from current note**, **Turn current note into a map file** or **Create new mindmap** |
@@ -27,7 +27,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 - **Drag to the other side.** Dragging a top-level node to the left or right keeps it there, and automatic balancing stops: every other top-level node stays on the side it is on.
 - **Minimal diffs.** Only the edited lines change; list markers, indentation and blank lines elsewhere are preserved.
 - **Stays in sync.** Edits in the editor update the map immediately.
-- **Linked maps.** `[[wikilinks]]` in nodes are clickable: follow one to open that note as a mindmap, and use Back to return.
+- **Links in nodes.** `[[wikilinks]]` are clickable and open what the target is: a map file as a mindmap, any other note as text. Back returns to the map.
 - **Labels on lines.** Write a short label on the line between two nodes, drawn like connector text in draw.io: no box, the line breaks around the text.
 - **Jump to the section.** Clicking a node (or moving to it with the arrow keys) scrolls the note's open editor to that line and outlines the section in yellow for a moment. A note behind another tab is brought to the front. The map keeps focus, so you can keep navigating.
 - **Callouts.** Add a speech-bubble note that points at a node, for a formula or a side remark that should not be a child node. Drag it wherever you like; it stays there.
@@ -55,7 +55,7 @@ To show the map in the note's own tab instead, run **Mindmap Studio: Show curren
 | Undo / redo | `Ctrl/Cmd` + `Z` / `Ctrl/Cmd` + `Shift` + `Z` |
 | Pan / zoom | Drag the background / mouse wheel |
 | Cancel a drag | `Esc` |
-| Follow a `[[link]]` | `Ctrl/Cmd` + click the node, or click its ↗ badge (same tab; `Back` returns) |
+| Follow a `[[link]]` | `Ctrl/Cmd` + click the node, or click its ↗ badge (same tab; `Back` returns). A map file opens as a map, any other note as text at the linked heading |
 | Follow in a new tab | `Ctrl/Cmd` + `Shift` + click, or middle-click the ↗ badge |
 | Insert a link | Type `[[` while renaming a node and pick a note |
 | Preview a linked note | Hover a linked node with `Ctrl/Cmd` held (Page Preview core plugin) |
