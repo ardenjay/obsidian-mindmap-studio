@@ -21,6 +21,7 @@ import { MathRenderer } from "./MathRenderer";
 import { NOTE_LINK, NOTE_MARK, noteFileName, noteLinkpath, uniqueNotePath } from "../core/notes";
 import { offMap, parse, splitLines, type MindNode } from "../core/parse";
 import { sectionRange, sourceLine, subtreeMarkdown } from "../core/selection";
+import { asMarkdown } from "./open-map-files";
 import { flashLines } from "./flash-effects";
 import type { EditorView } from "@codemirror/view";
 import { mapState, readMapState, ZOOM_MAX, ZOOM_MIN } from "../core/mapstate";
@@ -1246,7 +1247,9 @@ export class MindmapView extends FileView implements HoverParent {
     const ws = this.app.workspace;
     let pane = this.noteLeaf;
     if (!pane || !ws.getLeavesOfType("markdown").includes(pane)) pane = this.noteLeaf = ws.createLeafBySplit(this.leaf, "vertical");
-    await pane.openFile(file);
+    const target = pane;
+    if (file === this.file) await asMarkdown(target, () => target.openFile(file));   // the map's own file: its editor, not a second map
+    else await target.openFile(file);
     ws.setActiveLeaf(pane, { focus: true });
     return pane;
   }

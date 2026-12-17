@@ -1,9 +1,12 @@
-import { MarkdownView, Plugin, TFile } from "obsidian";
+import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { normalizeSettings, type Settings } from "./core/appearance";
+import { EMPTY_MAP, isMapFrontmatter, mapFromNote } from "./core/map-file";
+import { uniqueNotePath } from "./core/notes";
 import { RecentMaps } from "./core/recent-maps";
 import { MindmapSettingTab } from "./settings";
 import { flashField } from "./view/flash";
 import { HOVER_SOURCE, MindmapView, VIEW_TYPE } from "./view/MindmapView";
+import { asMarkdown, openMapFilesAsMaps } from "./view/open-map-files";
 
 export default class MindmapStudioPlugin extends Plugin {
   prefs!: Settings;
@@ -15,6 +18,8 @@ export default class MindmapStudioPlugin extends Plugin {
     this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs, this.recentMaps));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.recentMaps.rename(oldPath, file.path)));
     this.registerEvent(this.app.vault.on("delete", file => this.recentMaps.forget(file.path)));
+    // Files marked as maps open as maps (standalone-map-files)
+    this.register(openMapFilesAsMaps(WorkspaceLeaf.prototype, path => this.isMapFile(path), VIEW_TYPE));
     this.addSettingTab(new MindmapSettingTab(this.app, this));
     // Box around the section an editor jumped to from the map (follow-in-editor)
     this.registerEditorExtension(flashField);
@@ -49,6 +54,39 @@ export default class MindmapStudioPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "create-map-from-note",
+      name: "Create mindmap from current note",
+      checkCallback: checking => {
+        const leaf = this.app.workspace.getMostRecentLeaf();
+        const file = this.noteIn(leaf);
+        if (!leaf || !file || this.isMapFile(file.path)) return false;
+        if (!checking) void this.createMapFrom(file, leaf);
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: "create-map",
+      name: "Create new mindmap",
+      callback: () => {
+        const folder = this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "").path;
+        void this.createMap(folder, "Untitled mindmap", () => EMPTY_MAP, this.app.workspace.getMostRecentLeaf());
+      },
+    });
+
+    this.addCommand({
+      id: "open-map-as-markdown",
+      name: "Open map file as Markdown",
+      checkCallback: checking => {
+        const leaf = this.app.workspace.getMostRecentLeaf();
+        const file = leaf?.view instanceof MindmapView ? leaf.view.file : null;
+        if (!leaf || !file || !this.isMapFile(file.path)) return false;
+        if (!checking) void asMarkdown(leaf, () => leaf.setViewState({ type: "markdown", active: true, state: { file: file.path } }));
+        return true;
+      },
+    });
+
     this.addRibbonIcon("git-fork", "Open current note as mindmap", () => {
       const file = this.app.workspace.getActiveFile();
       if (file instanceof TFile && file.extension === "md") void this.open(file);
@@ -62,6 +100,33 @@ export default class MindmapStudioPlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof MindmapView) leaf.view.applySettings();
     }
+  }
+
+  private isMapFile(path: string): boolean {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    return file instanceof TFile && isMapFrontmatter(this.app.metadataCache.getFileCache(file)?.frontmatter);
+  }
+
+  /** The note a tab shows, in the editor or as a mindmap */
+  private noteIn(leaf: WorkspaceLeaf | null): TFile | null {
+    const view = leaf?.view;
+    const file = view instanceof MarkdownView || view instanceof MindmapView ? view.file : null;
+    return file instanceof TFile && file.extension === "md" ? file : null;
+  }
+
+  /** Copy a note's nodes into a new map file beside it, shown in the same tab; the note is only read */
+  private async createMapFrom(file: TFile, leaf: WorkspaceLeaf): Promise<void> {
+    // The editor may hold text it has not saved yet
+    const text = leaf.view instanceof MarkdownView ? leaf.view.getViewData() : await this.app.vault.read(file);
+    await this.createMap(file.parent?.path ?? "/", `${file.basename} mindmap`,
+      path => mapFromNote(text, this.app.metadataCache.fileToLinktext(file, path, true)), leaf);
+  }
+
+  private async createMap(folder: string, name: string, text: (path: string) => string, leaf: WorkspaceLeaf | null): Promise<void> {
+    const path = uniqueNotePath(folder, name, p => !!this.app.vault.getAbstractFileByPath(p));
+    try { await this.app.vault.create(path, text(path)); }
+    catch (err) { new Notice(`Cannot create ${path}: ${(err as Error).message}`); return; }
+    await (leaf ?? this.app.workspace.getLeaf(false)).setViewState({ type: VIEW_TYPE, active: true, state: { file: path } });
   }
 
   private async open(file: TFile): Promise<void> {

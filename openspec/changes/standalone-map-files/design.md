@@ -22,13 +22,19 @@ and a way for Obsidian to open such a file as a map.
    would flash first and leave an extra history entry. The wrapper is removed on unload and passes every
    other call through unchanged.
 4. **Explicit Markdown opens bypass the swap.** *Open map file as Markdown* and *Show in editor* must
-   reach the editor, so they mark that one call as deliberate.
+   reach the editor, so they mark that one call as deliberate. A tab already showing the file in the
+   editor is also left alone, so switching between editing and reading view works. *Show current note as
+   mindmap in this tab* (open-in-current-tab) goes back to the map.
 5. **Only node lines are copied.** Headings and list items go over with their trailing data (images, line
    text, callouts, note links); paragraphs, code and tables do not, because the map never shows them.
    Footnote definitions used by the copied nodes go too, since labels display them. Pinned sides are
    copied from the frontmatter; other frontmatter is not.
-6. **Same-note links are pointed at the source.** `[[#Heading]]` in `VIO.md` becomes `[[VIO#Heading]]`,
-   otherwise it would point into the map file.
+   Code-line notes, which the map leaves out as well, are not copied.
+   A top-level list that is indented in the note is moved to column 0: without the paragraph that
+   separated it from the list above, it would otherwise become that list's child.
+6. **Heading links stay as they are; block links may go back to the source.** The copy holds the same
+   headings, so `[[#Heading]]` keeps jumping inside the map. `[[#^id]]` is pointed at the source note when
+   the block was not copied.
 7. **The source is recorded as `mindmap-source: "[[VIO]]"`.** In the frontmatter it is a real link that
    Obsidian keeps current, and it does not add a node to the map.
 8. **Names:** `<note> mindmap.md` in the note's folder; a new map is `Untitled mindmap.md` in Obsidian's

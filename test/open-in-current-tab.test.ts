@@ -8,11 +8,11 @@ vi.mock("obsidian", () => {
     commands: { id: string; checkCallback?: (checking: boolean) => boolean | void }[] = [];
     constructor(public app: unknown) {}
     addCommand(c: Plugin["commands"][number]) { this.commands.push(c); }
-    registerView() {} registerEvent() {} addSettingTab() {} registerEditorExtension() {}
+    register() {} registerView() {} registerEvent() {} addSettingTab() {} registerEditorExtension() {}
     registerHoverLinkSource() {} addRibbonIcon() {}
     async loadData() { return null; }
   }
-  return { Plugin, TFile, MarkdownView, PluginSettingTab: class {}, Setting: class {} };
+  return { Plugin, TFile, MarkdownView, Notice: class {}, WorkspaceLeaf: class { async setViewState() {} }, PluginSettingTab: class {}, Setting: class {} };
 });
 vi.mock("../src/view/MindmapView", () => ({ VIEW_TYPE: "mindmap-studio-view", HOVER_SOURCE: "mindmap-studio", MindmapView: class {} }));
 vi.mock("../src/view/flash", () => ({ flashField: [] }));
@@ -33,7 +33,7 @@ async function setup(main: "note" | "map", openIn = "split", focus: "main" | "si
   const mapElsewhere = { getViewState: () => ({ state: { file: "Plan.md" } }) };
   const opened: string[] = [];
   const app = {
-    vault: { on: () => ({}) },
+    vault: { on: () => ({}), getAbstractFileByPath: () => null },
     workspace: {
       getActiveFile: () => file,
       getActiveViewOfType: (t: unknown) => focus === "main" && t === MarkdownView && main === "note" ? noteLeaf.view : null,

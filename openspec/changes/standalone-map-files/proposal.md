@@ -15,10 +15,8 @@ lines between objects. Both need a file that belongs to the map, which this chan
   file beside it and opens it in the current tab. The note is not changed, and later edits to either
   file do not affect the other.
 - New command **Create new mindmap**: makes an empty map file and opens it in the current tab.
-- New command **Open current note as mindmap in this tab**: like the existing command, but always in the
-  current tab, whatever the "Open in" setting says.
 - A map file can still be opened as Markdown with **Open map file as Markdown**.
-- Unmarked notes, the existing open command and everything already stored in notes work as before.
+- Unmarked notes, the existing open commands and everything already stored in notes work as before.
 
 ## Capabilities
 
@@ -26,7 +24,7 @@ lines between objects. Both need a file that belongs to the map, which this chan
 - `map-files`: marking, creating and opening standalone map files.
 
 ### Modified Capabilities
-- `mindmap-view`: new requirement "Open in the current tab".
+<!-- none -->
 
 ## Impact
 

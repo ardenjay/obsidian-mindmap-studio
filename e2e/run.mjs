@@ -1138,6 +1138,105 @@ try {
   await back();
   await sleep(300);
 
+  // ── standalone-map-files ─────────────────────────────────────────────────────
+  const SRC = "VIO.md", SRC_TEXT = "# 殘差\n說明文字\n- 牆角\n  - 觀測\n# 狀態\n", MAP = "VIO mindmap.md";
+  await page.evaluate(async ([p, t]) => {
+    const ws = window.app.workspace;
+    window.mapMain = ws.getLeavesOfType("mindmap-studio-view")[0];
+    const f = await window.app.vault.create(p, t);
+    window.mapLeaf = ws.getLeaf("tab");
+    await window.mapLeaf.openFile(f);
+    ws.setActiveLeaf(window.mapLeaf, { focus: true });
+  }, [SRC, SRC_TEXT]);
+  await sleep(700);
+  const tab = () => page.evaluate(() => {
+    const v = window.mapLeaf.view;
+    return { type: v.getViewType(), file: v.file?.path,
+      nodes: [...v.containerEl.querySelectorAll(".mindmap-studio-node > text")].map(t => t.textContent) };
+  });
+  const run = id => page.evaluate(i => window.app.commands.executeCommandById(`mindmap-studio:${i}`), id);
+  const readF = p => page.evaluate(x => window.app.vault.adapter.read(x), p);
+  await run("create-map-from-note");
+  await sleep(1000);
+  let t = await tab();
+  check("standalone-map-files: create from note shows the new map in the same tab",
+    t.type === "mindmap-studio-view" && t.file === MAP && ["殘差", "牆角", "觀測", "狀態"].every(n => t.nodes.includes(n)), JSON.stringify(t));
+  check("standalone-map-files: the map file has the nodes, the note is unchanged",
+    (await readF(MAP)) === '---\nmindmap-studio: map\nmindmap-source: "[[VIO]]"\n---\n# 殘差\n- 牆角\n  - 觀測\n\n# 狀態\n' && (await readF(SRC)) === SRC_TEXT, await readF(MAP));
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas"); c.width = 40; c.height = 20;
+    const blob = await new Promise(r => c.toBlob(r, "image/png"));
+    const v = window.mapLeaf.view;
+    v.select(v.root.children[0].children[0]);
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "image.png", { type: "image/png" }));
+    v.containerEl.querySelector(".mindmap-studio").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await sleep(1000);
+  check("standalone-map-files: an image pasted on the map is not in the note",
+    /^- !\[\[Pasted image .*\]\] 牆角$/m.test(await readF(MAP)) && (await readF(SRC)) === SRC_TEXT, await readF(MAP));
+  await page.screenshot({ path: join(SHOTS, "map-file.png") });
+
+  // Open from the file explorer, then Back once
+  await page.evaluate(async p => {
+    const leaf = window.mapLeaf;
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(p));
+    const ex = window.app.workspace.getLeavesOfType("file-explorer")[0];
+    await window.app.workspace.revealLeaf(ex);
+  }, "行程.md");
+  await sleep(700);
+  await page.locator(`.nav-file-title[data-path="${MAP}"]`).click();
+  await sleep(900);
+  t = await tab();
+  check("standalone-map-files: clicking the file in the explorer opens the map", t.type === "mindmap-studio-view" && t.file === MAP, JSON.stringify(t));
+  await page.evaluate(() => window.mapLeaf.history.back());
+  await sleep(700);
+  t = await tab();
+  check("standalone-map-files: Back once returns to the note before", t.type === "markdown" && t.file === "行程.md", JSON.stringify(t));
+  await page.evaluate(() => window.mapLeaf.history.forward());
+  await sleep(700);
+  t = await tab();
+  check("standalone-map-files: Forward shows the map again", t.type === "mindmap-studio-view" && t.file === MAP, JSON.stringify(t));
+
+  // The editor on purpose, its reading view, and back to the map
+  await run("open-map-as-markdown");
+  await sleep(700);
+  t = await tab();
+  check("standalone-map-files: Open map file as Markdown shows the editor", t.type === "markdown" && t.file === MAP, JSON.stringify(t));
+  await page.evaluate(() => window.app.commands.executeCommandById("markdown:toggle-preview"));
+  await sleep(500);
+  const mode = await page.evaluate(() => window.mapLeaf.view.getMode?.());
+  check("standalone-map-files: switching to reading view stays in Markdown", mode === "preview", String(mode));
+  await run("open-current-note-here");
+  await sleep(700);
+  t = await tab();
+  check("standalone-map-files: Show current note as mindmap in this tab goes back to the map", t.type === "mindmap-studio-view" && t.file === MAP, JSON.stringify(t));
+  const inEditor = await page.evaluate(async () => {
+    const v = window.mapLeaf.view, ws = window.app.workspace;
+    await v.showInEditor(v.root.children[1]);
+    const ed = ws.getLeavesOfType("markdown").find(l => l.view.file?.path === v.file.path);
+    const out = { map: window.mapLeaf.view.getViewType(), line: ed?.view.editor.getCursor().line };
+    ed?.detach();
+    return out;
+  });
+  check("standalone-map-files: Show in editor opens the editor beside the map", inEditor.map === "mindmap-studio-view" && inEditor.line === 8, JSON.stringify(inEditor));
+
+  // An empty map
+  await page.evaluate(() => window.app.workspace.setActiveLeaf(window.mapLeaf, { focus: true }));
+  await run("create-map");
+  await sleep(900);
+  t = await tab();
+  check("standalone-map-files: Create new mindmap shows an empty map", t.type === "mindmap-studio-view" && t.file === "Untitled mindmap.md" && t.nodes.length === 1, JSON.stringify(t));
+  await page.evaluate(() => { const v = window.mapLeaf.view; v.select(v.root); v.contentEl.focus(); });
+  await page.keyboard.press("Tab");
+  await sleep(500);
+  await page.keyboard.type("第一個");
+  await page.keyboard.press("Enter");
+  await sleep(600);
+  check("standalone-map-files: Tab on the root adds a node", /^---\nmindmap-studio: map\n---\n[-#]+ 第一個\n$/.test(await readF("Untitled mindmap.md")), await readF("Untitled mindmap.md"));
+  await page.evaluate(async () => { window.mapLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
+  await sleep(500);
+
   // non-Markdown target: opened with Obsidian's own viewer (last, it replaces the map)
   await node("地圖.pdf").click({ modifiers: ["ControlOrMeta"] });
   await sleep(1200);

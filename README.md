@@ -9,6 +9,7 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 ## Features
 
 - **Any note works.** No special syntax or frontmatter required. Headings and lists (including numbered lists and `- [ ]` tasks) become nodes; paragraphs, code blocks and tables stay attached to the node above them.
+- **Or a map of its own.** Make a separate map file from a note: images, labels and changes on the map then stay out of the note, and the two no longer affect each other.
 - **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically.
 - **Edit on the map.** Rename, add, delete, reorder and indent/outdent nodes; undo and redo.
 - **Drag and drop with preview.** Drop on a node's top or bottom edge to insert before or after it, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
@@ -53,6 +54,18 @@ To turn the note's own tab into the map instead, run **Mindmap Studio: Show curr
 | Add an image to a node | Select it and paste (`Ctrl/Cmd` + `V`), or drop an image file on it; the file is saved where Obsidian saves attachments. Right-click → **Image size**, **Text above/below image**, **Remove image** (the file is kept) |
 | Hide a node (with subtree) | Right-click it → **Hide from mindmap** |
 | Show hidden nodes | Right-click → **Show hidden nodes** (faded, this tab only); right-click one → **Show in mindmap** to bring it back |
+
+## Map files
+
+A map file is a map kept apart from your notes. Opening one, from the file explorer or a link, shows the map.
+
+| Command | What it does |
+| --- | --- |
+| **Create mindmap from current note** | Copies the note's headings and lists into `<note> mindmap.md` beside it and shows it in the same tab. The note is not changed, and later edits to either one do not reach the other |
+| **Create new mindmap** | Starts an empty map in your default folder for new notes |
+| **Open map file as Markdown** | Shows the file's text in the editor; **Show current note as mindmap in this tab** goes back |
+
+It is an ordinary Markdown file with `mindmap-studio: map` in its properties, so links, backlinks and search work. Remove that property to make it a normal note again. Node notes (📝) are not copied: both maps link to the same ones.
 
 ## Settings
 

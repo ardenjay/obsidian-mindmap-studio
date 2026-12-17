@@ -38,9 +38,10 @@ tab. *Show in editor* on a map file SHALL also open the editor, not a second map
 
 ### Requirement: Create a map from a note
 The command *Create mindmap from current note* SHALL create a map file in the note's folder holding the
-note's headings and list items with their trailing map data, the footnote definitions they use and the
-pinned sides, and SHALL open it in the current tab. It SHALL record the note as a link in
-`mindmap-source`. Links to places in the same note SHALL point to the source note in the copy. The source
+note's headings and list items in the same tree with their trailing map data, the footnote definitions
+they use and the pinned sides, without code-line notes, and SHALL open it in the current tab. It SHALL record the note as a link in
+`mindmap-source`. Links to headings in the same note SHALL stay inside the copy; links to a block that is
+not copied SHALL point to the source note. The source
 note MUST NOT be changed, and an existing file MUST NOT be overwritten. The command SHALL be available
 only for an ordinary note.
 
@@ -56,9 +57,13 @@ only for an ordinary note.
 - **WHEN** `VIO mindmap.md` already exists
 - **THEN** the new file is `VIO mindmap 1.md` and the existing file is unchanged
 
-#### Scenario: Same-note link
-- **WHEN** a node in `VIO.md` holds `[[#Residual]]`
-- **THEN** the copy holds `[[VIO#Residual]]`
+#### Scenario: Same-note links
+- **WHEN** nodes in `VIO.md` hold `[[#Residual]]` and `[[#^para]]`, where `^para` marks a paragraph
+- **THEN** the copy holds `[[#Residual]]` and `[[VIO#^para]]`
+
+#### Scenario: Lists separated by a paragraph
+- **WHEN** `- a`, a paragraph and an indented `  - b` follow each other, so both are first-level nodes
+- **THEN** both are first-level nodes in the map file
 
 #### Scenario: Note without headings or lists
 - **WHEN** the note has only paragraphs
