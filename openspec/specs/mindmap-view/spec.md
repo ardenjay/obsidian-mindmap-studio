@@ -146,22 +146,19 @@ The style SHALL stay current when the target is created, renamed or deleted else
 - **WHEN** a map shows the unresolved link `[[Later]]` and `Later.md` is then created outside the map
 - **THEN** the link is redrawn in the resolved link style without reopening the map
 
-### Requirement: Follow a link to another mindmap
-Ctrl/Cmd+click on a linked node, or a click on its ↗ badge, SHALL open the link's target as a mindmap
-in the same tab, and Obsidian's Back SHALL return to the previous mindmap. Ctrl/Cmd+Shift+click (on the
-node or the badge) or a middle-click on the badge SHALL open it in a new tab. A plain click SHALL still
-only select the node. A target that is not a Markdown note SHALL open in Obsidian's normal viewer; a
-target that does not exist SHALL be created the way Obsidian creates notes from unresolved links, then
-opened as a mindmap. A link to a heading in the note already shown SHALL only select and centre that
-heading, keeping undo history and fold state.
+### Requirement: Follow a link in a node
+Ctrl/Cmd+click on a linked node, or a click on its ↗ badge, SHALL open the link's target in the same tab, and
+Obsidian's Back SHALL return to the previous mindmap. Ctrl/Cmd+Shift+click, or a middle-click on the badge,
+SHALL open it in a new tab. A plain click SHALL still only select the node. A link to a heading in the note
+already shown SHALL only select and centre that heading, keeping undo history and fold state.
 
 #### Scenario: Open and go back
-- **WHEN** the user Ctrl/Cmd+clicks a node `[[Packing list]]` in the mindmap of `Trip`
-- **THEN** the same tab shows the mindmap of `Packing list`, and Back shows the mindmap of `Trip` again
+- **WHEN** `Packing list` is an ordinary note and the user Ctrl/Cmd+clicks a node `[[Packing list]]` in the mindmap of `Trip`
+- **THEN** the same tab shows the text of `Packing list`, and Back shows the mindmap of `Trip` again
 
 #### Scenario: Heading target
 - **WHEN** the user follows `[[Trip#Day 2]]`
-- **THEN** the mindmap of `Trip` opens with the `Day 2` node selected and centred, its ancestors expanded
+- **THEN** the editor shows `Trip` at `Day 2`, or if `Trip` is a map file, its mindmap opens with the `Day 2` node selected and centred, its ancestors expanded
 
 #### Scenario: Heading in the same note
 - **WHEN** the user has edited the map of `Trip`, folded a branch, and follows `[[#Day 2]]`
@@ -371,14 +368,14 @@ Every width the map measures (node labels and their runs, edge labels, callouts)
 - **THEN** the node's runs are measured in the node's font, and the text sits where it is drawn
 
 ### Requirement: Links reopen a map as it was left
-Following a link from a map to a note whose map was shown earlier in the same Obsidian session SHALL open that map with the zoom, position and folds it last had. When the link names a heading, the heading SHALL still be revealed. Renaming the note SHALL keep this. The open command SHALL NOT use it.
+Following a link from a map to a map file whose map was shown earlier in the same Obsidian session SHALL open that map with the zoom, position and folds it last had. When the link names a heading, the heading SHALL still be revealed. Renaming the note SHALL keep this. The open command SHALL NOT use it.
 
 #### Scenario: Following the same link again
-- **WHEN** the user follows a link from the map of `A.md` to `B.md`, zooms and folds the map of `B.md`, goes Back to `A.md`, and follows the link again
+- **WHEN** `B.md` is a map file and the user follows a link from the map of `A.md` to it, zooms and folds the map of `B.md`, goes Back to `A.md`, and follows the link again
 - **THEN** the map of `B.md` shows the same zoom, position and folds as when the user left it
 
 #### Scenario: Link to a heading
-- **WHEN** the map of `B.md` was zoomed earlier and the user follows a link to `B#Design`
+- **WHEN** the map of the map file `B.md` was zoomed earlier and the user follows a link to `B#Design`
 - **THEN** the map of `B.md` keeps that zoom and folds, and the `Design` node is revealed
 
 ### Requirement: Code-line notes are left out of the map
@@ -435,3 +432,21 @@ offered when that tab is not a Markdown note.
 #### Scenario: Not on a note
 - **WHEN** the last tab used in the main area is a mindmap or another non-Markdown view
 - **THEN** the command is not offered
+
+### Requirement: What a followed link opens
+A followed link whose target is a map file SHALL open its mindmap. Any other Markdown note SHALL open in
+Obsidian's Markdown editor, whatever kind of map the link is on. A target that does not exist SHALL be created
+the way Obsidian creates notes from unresolved links, then opened in the editor. Any other file SHALL open in
+Obsidian's normal viewer.
+
+#### Scenario: Ordinary note
+- **WHEN** `B.md` is not a map file and the user follows `[[B]]` on a map
+- **THEN** the text of `B.md` is shown, also if its mindmap was shown earlier
+
+#### Scenario: Map file
+- **WHEN** `B.md` is a map file and the user follows `[[B]]` on a map
+- **THEN** the mindmap of `B.md` is shown
+
+#### Scenario: Unresolved link
+- **WHEN** no `New.md` exists and the user follows `[[New]]`
+- **THEN** `New.md` is created and shown in the editor
