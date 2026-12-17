@@ -1237,12 +1237,297 @@ try {
   await page.evaluate(async () => { window.mapLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
   await sleep(500);
 
+  // ── free-media ───────────────────────────────────────────────────────────────
+  {
+  const FM = "自由.md", FM_TEXT = "---\nmindmap-studio: map\n---\n- 牆角\n  - 觀測\n- 狀態\n";
+  await page.evaluate(async ([p, t]) => {
+    const ws = window.app.workspace, v = window.app.vault;
+    const f = await v.create(p, t);
+    // Two files to place: a 400 × 200 picture, and a short recorded video of 320 × 240
+    const c = document.createElement("canvas"); c.width = 400; c.height = 200;
+    c.getContext("2d").fillRect(0, 0, 400, 200);
+    await v.createBinary("pic.png", await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer());
+    window.fmPic = await v.adapter.readBinary("pic.png");
+    const k = document.createElement("canvas"); k.width = 320; k.height = 240;
+    const g = k.getContext("2d");
+    let hue = 0;
+    const timer = setInterval(() => { g.fillStyle = `hsl(${hue += 20} 80% 50%)`; g.fillRect(0, 0, 320, 240); }, 30);
+    const rec = new MediaRecorder(k.captureStream(30), { mimeType: "video/webm" });
+    const parts = [];
+    rec.ondataavailable = e => parts.push(e.data);
+    const stopped = new Promise(r => { rec.onstop = r; });
+    rec.start();
+    await new Promise(r => setTimeout(r, 3000));
+    rec.stop();
+    await stopped;
+    clearInterval(timer);
+    window.fmClip = await new Blob(parts, { type: "video/webm" }).arrayBuffer();
+    // Room for dragging: no other pane, no sidebar
+    ws.getLeavesOfType("markdown").forEach(l => l.detach());
+    ws.leftSplit.collapse();
+    window.resizeTo(1600, 1000);
+    window.fmLeaf = ws.getLeaf("tab");
+    await window.fmLeaf.openFile(f);
+    ws.setActiveLeaf(window.fmLeaf, { focus: true });
+  }, [FM, FM_TEXT]);
+  await sleep(1200);
+  const fm = () => readF(FM);
+  const fmRoot = page.locator(".workspace-leaf.mod-active .mindmap-studio");
+  const fmNode = text => fmRoot.locator(".mindmap-studio-node", { has: page.locator("text", { hasText: new RegExp(`^${text}$`) }) });
+  const objs = () => fmRoot.evaluate(el => [...el.querySelectorAll(".mindmap-studio-object")].map(o => {
+    const r = o.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height, cls: o.className, text: o.textContent };
+  }));
+  const data = async () => { const m = /```json\n([\s\S]*?)\n```/.exec(await fm()); return m ? JSON.parse(m[1]) : null; };
+  let area;
+  // Zoom 1 with the root in the middle, so screen and map distances are the same
+  const centre = async () => { area = await fmRoot.boundingBox(); await page.evaluate(() => { const v = window.fmLeaf.view, r = v.contentEl.getBoundingClientRect(); v.zoom = 1; v.pan = { x: r.width / 2 - 40, y: r.height / 2 - 20 }; v.render(); }); };
+  await centre();
+  const at = (dx, dy) => ({ x: area.x + area.width / 2 + dx, y: area.y + area.height / 2 + dy });
+  const dropFile = (p, name, type) => page.evaluate(async ([p, name, type]) => {
+    const bytes = type.startsWith("video") ? window.fmClip : window.fmPic;
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], name, { type }));
+    const el = document.elementFromPoint(p.x, p.y);
+    const fire = t => el.dispatchEvent(new DragEvent(t, { dataTransfer: dt, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
+    fire("dragover");
+    fire("drop");
+  }, [p, name, type]);
+  const drag = async (from, to, opt = {}) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    if (opt.alt) await page.keyboard.down("Alt");
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 });
+    await page.mouse.move(to.x, to.y, { steps: 3 });
+    if (opt.shot) await page.screenshot({ path: join(SHOTS, opt.shot) });
+    if (opt.esc) await page.keyboard.press("Escape");
+    await page.mouse.up();
+    if (opt.alt) await page.keyboard.up("Alt");
+    await sleep(600);
+  };
+  const mid = o => ({ x: o.x + o.w / 2, y: o.y + o.h / 2 });
+
+  await dropFile(at(0, -220), "wall.png", "image/png");
+  await sleep(1500);
+  let o = await objs(), p0 = at(0, -220);
+  check("free-media: an image dropped in empty space is placed there, 240 wide, and the tree is unchanged",
+    o.length === 1 && Math.abs(mid(o[0]).x - p0.x) < 2 && Math.abs(mid(o[0]).y - p0.y) < 2 && Math.abs(o[0].w - 240) < 1 && Math.abs(o[0].h - 120) < 1 &&
+    (await fm()).startsWith(FM_TEXT + "\n%%mindmap-objects\nm1: [[wall.png]]\n"), JSON.stringify({ o, p0, t: await fm() }));
+  await drag(mid(o[0]), at(-201, -203), { alt: true });
+  o = await objs();
+  check("free-media: dragging with Alt moves it exactly", Math.abs(mid(o[0]).x - at(-201, 0).x) < 1.5 && Math.abs(mid(o[0]).y - at(0, -203).y) < 1.5, JSON.stringify(o));
+  let before = await fm();
+  await drag(mid(o[0]), at(100, 200), { esc: true });
+  check("free-media: Esc cancels a drag", (await fm()) === before && Math.abs((await objs())[0].x - o[0].x) < 1, JSON.stringify(await objs()));
+
+  // Resize by the right edge; nothing visible but the outline
+  o = await objs();
+  await drag({ x: o[0].x + o[0].w - 3, y: mid(o[0]).y }, { x: o[0].x + o[0].w + 57, y: mid(o[0]).y }, { alt: true });
+  let o2 = await objs();
+  check("free-media: dragging the right edge resizes with the ratio kept and the left edge in place",
+    Math.abs(o2[0].w - 300) < 1.5 && Math.abs(o2[0].h - 150) < 1.5 && Math.abs(o2[0].x - o[0].x) < 1 && (await data()).m1.w === 300, JSON.stringify({ o, o2 }));
+  check("free-media: a selected object has an outline", o2[0].cls.includes("is-selected"), o2[0].cls);
+
+  // Snapping to a node's left edge
+  const nb = await fmNode("牆角").evaluate(g => { const r = g.querySelector("rect").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  await drag(mid(o2[0]), { x: nb.x + 4 + o2[0].w / 2, y: mid(o2[0]).y }, { shot: "free-media-snap.png" });
+  o = await objs();
+  check("free-media: an edge near a node's edge snaps to it", Math.abs(o[0].x - nb.x) < 0.6, JSON.stringify({ o, nb }));
+
+  // Undo, then Delete and undo
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+  check("free-media: undo puts it back", Math.abs((await objs())[0].x - o2[0].x) < 1, JSON.stringify(await objs()));
+  await page.mouse.click(mid(o2[0]).x, mid(o2[0]).y);
+  await page.keyboard.press("Delete");
+  await sleep(600);
+  check("free-media: Delete removes it and the empty block, keeping the file", (await objs()).length === 0 && (await fm()) === FM_TEXT &&
+    (await page.evaluate(() => !!window.app.vault.getAbstractFileByPath("wall.png"))), await fm());
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+  check("free-media: undo brings it back", (await objs()).length === 1, await fm());
+
+  // Zoomed out, the object still follows the pointer
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.zoom = 0.5; v.pan = { x: v.contentEl.clientWidth / 2, y: v.contentEl.clientHeight / 2 }; v.render(); });
+  o = await objs();
+  await drag(mid(o[0]), { x: mid(o[0]).x + 80, y: mid(o[0]).y - 40 }, { alt: true });
+  o2 = await objs();
+  check("free-media: at zoom 0.5 a dragged object follows the pointer", Math.abs(o2[0].x - o[0].x - 80) < 1 && Math.abs(o2[0].y - o[0].y + 40) < 1, JSON.stringify({ o, o2 }));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(500);
+  await centre();
+
+  // Attach to a node: menu, click, then fold, move and delete the node
+  o = await objs();
+  await page.mouse.click(mid(o[0]).x, mid(o[0]).y, { button: "right" });
+  await menuItem("Attach to a node…").click();
+  await fmNode("觀測").click();
+  await sleep(700);
+  o2 = await objs();
+  check("free-media: attaching leaves it in place, gives the node an id and draws the line",
+    Math.abs(o2[0].x - o[0].x) < 1 && Math.abs(o2[0].y - o[0].y) < 1 && (await fm()).includes("  - 觀測 %%mindmap: id=n1%%\n") && (await data()).m1.node === "n1" &&
+    (await fmRoot.locator(".mindmap-studio-object-join").count()) === 1, JSON.stringify({ o, o2, t: await fm() }));
+  await page.screenshot({ path: join(SHOTS, "free-media-attached.png") });
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.toggleFold(v.root.children[0]); });
+  await sleep(300);
+  const foldedCount = (await objs()).length;
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.toggleFold(v.root.children[0]); });
+  await sleep(300);
+  check("free-media: folded away with its node, and back", foldedCount === 0 && (await objs()).length === 1, String(foldedCount));
+  const centreOf = text => fmNode(text).evaluate(g => { const r = g.querySelector("rect").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  let c0 = await centreOf("觀測"), gap0 = { x: mid(o2[0]).x - c0.x, y: mid(o2[0]).y - c0.y };
+  await page.evaluate(async () => { const v = window.fmLeaf.view; await v.apply({ type: "drop", path: [0, 0], expect: "觀測", target: [1], targetExpect: "狀態", position: "inside" }); });
+  await sleep(600);
+  o = await objs();
+  const c1 = await centreOf("觀測");
+  check("free-media: keeps its distance when the node moves", Math.hypot(c1.x - c0.x, c1.y - c0.y) > 20 && Math.abs(mid(o[0]).x - c1.x - gap0.x) < 1 && Math.abs(mid(o[0]).y - c1.y - gap0.y) < 1,
+    JSON.stringify({ c0, c1, gap0, o }));
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.select(v.root.children[1]); });
+  await page.keyboard.press("Delete");
+  await sleep(600);
+  check("free-media: deleting the branch removes the attached image", (await objs()).length === 0 && !(await fm()).includes("wall.png"), await fm());
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+  check("free-media: undo brings the node and the image back", (await objs()).length === 1 && (await fm()).includes("觀測 %%mindmap: id=n1%%"), await fm());
+
+  // Detach keeps the place; undo attaches it again
+  o = await objs();
+  await page.mouse.click(mid(o[0]).x, mid(o[0]).y, { button: "right" });
+  await menuItem("Detach").click();
+  await sleep(600);
+  o2 = await objs();
+  check("free-media: Detach leaves it in place, without the line",
+    Math.abs(o2[0].x - o[0].x) < 1 && Math.abs(o2[0].y - o[0].y) < 1 && !("node" in (await data()).m1) && (await fmRoot.locator(".mindmap-studio-object-join").count()) === 0,
+    JSON.stringify({ o, o2, t: await fm() }));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(600);
+
+  // Renamed and deleted files
+  await page.evaluate(async () => { window.app.vault.setConfig("alwaysUpdateLinks", true); await window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath("wall.png"), "牆.png"); });
+  await sleep(1800);
+  check("free-media: renaming the file in Obsidian keeps the object", (await fm()).includes("m1: [[牆.png]]") && (await objs())[0]?.cls.includes("is-missing") === false, await fm());
+
+  // A video: first frame, no playing by itself; double-click plays; a change to the tree does not restart it
+  await dropFile(at(250, 230), "clip.webm", "video/webm");
+  await sleep(2500);
+  const vid = () => fmRoot.evaluate(el => { const v = el.querySelector(".mindmap-studio-object video"); return v && { paused: v.paused, t: v.currentTime, controls: v.controls, ready: v.readyState, same: v === (window.fmVideo ??= v) }; });
+  let v0 = await vid();
+  o = await objs();
+  check("free-media: a dropped video is 320 wide and does not play by itself", !!v0 && v0.paused && !v0.controls && v0.ready >= 2 && Math.abs(o[1].w - 320) < 1 && Math.abs(o[1].h - 240) < 1, JSON.stringify({ v0, o }));
+  await page.mouse.dblclick(mid(o[1]).x, mid(o[1]).y);
+  await sleep(500);
+  const v1 = await vid();
+  await page.evaluate(async () => { const v = window.fmLeaf.view; await v.apply({ type: "addChild", path: [], expect: "", text: "新" }); });
+  await sleep(500);
+  const v2 = await vid();
+  check("free-media: double-click plays it with controls, and a change to the tree does not restart it",
+    !v1.paused && v1.controls && v1.t > 0.1 && !v2.paused && v2.same && v2.t > v1.t, JSON.stringify({ v1, v2 }));
+  before = await fm();
+  await drag({ x: o[1].x + 60, y: o[1].y + 60 }, { x: o[1].x + 110, y: o[1].y + 100 });
+  check("free-media: the mouse goes to the player, not to dragging", (await fm()) === before, await fm());
+  await page.mouse.click(at(-300, 280).x, at(-300, 280).y);
+  await sleep(300);
+  const v3 = await vid();
+  check("free-media: clicking elsewhere pauses it", v3.paused && !v3.controls, JSON.stringify(v3));
+  await page.screenshot({ path: join(SHOTS, "free-media.png") });
+
+  // Paste with nothing selected goes to the pointer
+  await page.mouse.move(at(-320, 200).x, at(-320, 200).y);
+  await page.evaluate(async () => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([await window.app.vault.adapter.readBinary("pic.png")], "image.png", { type: "image/png" }));
+    window.fmLeaf.view.contentEl.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await sleep(1500);
+  o = await objs();
+  check("free-media: an image pasted with nothing selected appears at the pointer", o.length === 3 && Math.abs(mid(o[2]).x - at(-320, 0).x) < 2 && Math.abs(mid(o[2]).y - at(0, 200).y) < 2 &&
+    /^m3: \[\[Pasted image /m.test(await fm()), JSON.stringify({ o, t: await fm() }));
+
+  // Opening a map fits the objects too, not only the nodes
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.centered = false; v.render(); });
+  await sleep(300);
+  o = await objs();
+  check("free-media: the first view of a map includes the objects",
+    o.every(b => b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.width && b.y + b.h <= area.y + area.height), JSON.stringify({ o, area }));
+  await centre();
+
+  // From Obsidian's own file explorer, with the real mouse
+  await page.evaluate(async () => { const ws = window.app.workspace; await ws.revealLeaf(ws.getLeavesOfType("file-explorer")[0]); ws.setActiveLeaf(window.fmLeaf, { focus: true }); });
+  await sleep(700);
+  await centre();
+  const src = page.locator('.nav-file-title[data-path="pic.png"]');
+  await src.scrollIntoViewIfNeeded();
+  const sb = await src.boundingBox();
+  await drag({ x: sb.x + 20, y: sb.y + sb.height / 2 }, at(-330, -60));
+  await sleep(1500);
+  o = await objs();
+  check("free-media: a file dragged from the file explorer is placed, not opened",
+    o.length === 4 && (await fm()).includes("m4: [[pic.png]]") && (await page.evaluate(() => window.fmLeaf.view.getViewType())) === "mindmap-studio-view", JSON.stringify({ o, t: await fm() }));
+
+  // The menu in empty space
+  await page.mouse.click(at(330, -250).x, at(330, -250).y, { button: "right" });
+  await menuItem("Add image or video…").click();
+  await sleep(500);
+  await page.keyboard.type("corner");
+  await sleep(400);
+  await page.keyboard.press("Enter");
+  await sleep(1500);
+  check("free-media: Add image or video… places a file of the vault", (await fm()).includes("[[corner.svg]]"), await fm());
+
+  // Deleted file, then broken data
+  await page.evaluate(async () => { await window.app.vault.delete(window.app.vault.getAbstractFileByPath("pic.png")); });
+  await sleep(1500);
+  check("free-media: a deleted file leaves a placeholder with its name", (await objs()).some(x => x.cls.includes("is-missing") && x.text === "pic.png"), JSON.stringify(await objs()));
+  await page.evaluate(async p => { await window.app.vault.process(window.app.vault.getAbstractFileByPath(p), t => t.replace('"w": 300', '"w": ')); }, FM);
+  await sleep(800);
+  before = await fm();
+  await dropFile(at(-100, 260), "late.png", "image/png");
+  await sleep(1200);
+  check("free-media: unreadable data is never overwritten, and the nodes are still drawn",
+    (await fm()) === before && (await objs()).length === 0 && (await fmNode("牆角").count()) === 1 && !(await page.evaluate(() => !!window.app.vault.getAbstractFileByPath("late.png"))), await fm());
+
+  // The map of an ordinary note
+  const PLAIN = "行程.md", plainText = await readF(PLAIN);
+  await page.evaluate(async p => { await window.fmLeaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: p } }); }, PLAIN);
+  await sleep(900);
+  await page.evaluate(() => document.querySelectorAll(".notice").forEach(n => n.remove()));
+  await dropFile(at(-330, 280), "no.png", "image/png");
+  await sleep(900);
+  check("free-media: on an ordinary note's map a drop only shows how to make a map file",
+    (await readF(PLAIN)) === plainText && !(await page.evaluate(() => !!window.app.vault.getAbstractFileByPath("no.png"))) &&
+    (await page.evaluate(() => [...document.querySelectorAll(".notice")].some(n => n.textContent.includes("Create mindmap from current note")))), await readF(PLAIN));
+
+  // Turn a note into a map file from the editor, with text that is not saved yet
+  const TURN = "轉換.md";
+  await page.evaluate(async p => {
+    const ws = window.app.workspace;
+    const f = await window.app.vault.create(p, "---\ntags:   [a,b]\n---\n說明\n- 甲\n");
+    await window.fmLeaf.setViewState({ type: "markdown", active: true, state: { file: f.path, mode: "source" } });
+    ws.setActiveLeaf(window.fmLeaf, { focus: true });
+    const ed = window.fmLeaf.view.editor;
+    ed.replaceRange("- 乙\n", { line: ed.lastLine(), ch: 0 });
+    window.app.commands.executeCommandById("mindmap-studio:turn-into-map");
+  }, TURN);
+  await sleep(1500);
+  const turned = "---\ntags:   [a,b]\nmindmap-studio: map\n---\n說明\n- 甲\n- 乙\n";
+  check("free-media: Turn current note into a map file adds one line, keeps unsaved text and shows the map",
+    (await readF(TURN)) === turned && (await page.evaluate(() => window.fmLeaf.view.getViewType())) === "mindmap-studio-view" && (await fmNode("乙").count()) === 1, await readF(TURN));
+  await page.evaluate(() => { const l = window.app.workspace; l.setActiveLeaf(window.fmLeaf, { focus: true }); });
+  await dropFile(at(-330, 280), "yes.png", "image/png");
+  await sleep(1500);
+  check("free-media: an image can be placed on it right away", (await objs()).length === 1 && (await readF(TURN)).startsWith(turned + "\n%%mindmap-objects\n"), await readF(TURN));
+  await page.evaluate(async () => { window.fmLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
+  await sleep(500);
+  }
+
   // non-Markdown target: opened with Obsidian's own viewer (last, it replaces the map)
   await node("地圖.pdf").click({ modifiers: ["ControlOrMeta"] });
   await sleep(1200);
   check("note-links：非筆記的目標用 Obsidian 的檢視器開啟",
     await page.evaluate(() => window.app.workspace.getLeavesOfType("pdf").length) === 1 && (await mmLeaves()) === 0);
 } catch (e) {
+  const last = browser?.contexts().flatMap(c => c.pages()).find(p => p.url().includes("index.html"));
+  await last?.screenshot({ path: join(SHOTS, "error.png") }).catch(() => {});
   check("執行過程沒有例外", false, e.stack ?? String(e));
 } finally {
   await browser?.close().catch(() => {});

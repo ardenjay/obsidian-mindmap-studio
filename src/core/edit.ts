@@ -4,11 +4,13 @@
  * 只對原文打補丁，不重新序列化整棵樹（design.md 決策 2）：沒被操作影響的行逐字不變。
  * 每個操作都帶「節點路徑＋預期文字」，在當下的原文裡找不回同一個節點就拒絕（決策 5）。
  */
-import { calloutMark, content, HIDE_MARK, offMap, parse, type Callout, type MindNode, type ParsedNote } from "./parse";
+import { calloutMark, content, HIDE_MARK, ID_MARK, offMap, parse, splitLines, type Callout, type MindNode, type ParsedNote } from "./parse";
 import { indentUnit, listPrefix, nextBullet } from "./style";
 import { readSides, setSides, type Sides } from "./sides";
 import type { Side } from "./layout";
 import type { ImagePlace } from "./images";
+import { lift, putBack } from "./object-block";
+import { withoutOrphans } from "./objects";
 
 /** 從根往下的子節點索引序列；[] 是根 */
 export type Path = number[];
@@ -103,9 +105,21 @@ export function sidesAfterEdit(before: string, op: EditOp, r: Extract<EditResult
   return next && JSON.stringify(next) !== JSON.stringify(old) ? next : null;
 }
 
+/**
+ * The block of free objects is lifted out, so no edit can move or delete it, and put back at the end
+ * (free-media decision 3). Deleting a node also removes the objects attached to it (decision 8).
+ */
 export function applyEditCore(text: string, op: EditOp): EditResult {
   if (op.type === "noop") return { ok: true, text, focus: null };
+  const l = lift(splitLines(text));
+  if (!l) return editTree(text, op);
+  const r = editTree(l.rest, op);
+  if (!r.ok) return r;
+  const block = op.type === "delete" ? withoutOrphans(l.rest, r.text, l.block, l.closed) : l.block;
+  return { ...r, text: block ? putBack(r.text, block, l.sep) : r.text };
+}
 
+function editTree(text: string, op: Exclude<EditOp, { type: "noop" }>): EditResult {
   const note = parse(text, "");
   const target = nodeAt(note.root, op.path);
   if (!target || (target.kind !== "root" && target.text !== op.expect)) return fail("stale");
@@ -203,9 +217,9 @@ function setImage(note: ParsedNote, n: MindNode, path: Path, embed: string | nul
 }
 
 /** The comments at the end of a node's line, after a trailing (below) image */
-interface Tail { image: string | null; note: string | null; edge: string | null; callout: Callout | null; hidden: boolean }
+interface Tail { image: string | null; note: string | null; edge: string | null; callout: Callout | null; hidden: boolean; id: string | null }
 const tailOf = (n: MindNode): Tail => ({ image: n.image?.place === "below" ? n.image.raw : null,
-  note: n.note, edge: n.edge, callout: n.callout, hidden: n.hidden });
+  note: n.note, edge: n.edge, callout: n.callout, hidden: n.hidden, id: n.id });
 
 /** Node line = prefix, text, then the note link and the edge, callout and hide comments, then the original trailing spaces */
 function rewriteTail(note: ParsedNote, n: MindNode, tail: Tail, focus: Path, head = n.prefix + n.text): EditResult {
@@ -218,10 +232,17 @@ function rewriteTail(note: ParsedNote, n: MindNode, tail: Tail, focus: Path, hea
     ...(tail.edge ? [`%%edge: ${tail.edge}%%`] : []),
     ...(tail.callout ? [calloutMark(tail.callout)] : []),
     ...(tail.hidden ? [HIDE_MARK] : []),
+    ...(tail.id ? [ID_MARK(tail.id)] : []),
   ];
   const comment = parts.length ? `${/\s$/.test(head) ? "" : " "}${parts.join(" ")}` : "";
   lines[n.line] = head + comment + trailing + eolOf(raw);
   return { ok: true, text: lines.join(""), focus };
+}
+
+/** The note with this node's id set or (null) removed (free-media decision 6) */
+export function setNodeId(note: ParsedNote, n: MindNode, id: string | null): string {
+  const r = rewriteTail(note, n, { ...tailOf(n), id }, []);
+  return r.ok ? r.text : note.lines.join("");
 }
 
 /** 節點文字只取第一行、去頭尾空白 */

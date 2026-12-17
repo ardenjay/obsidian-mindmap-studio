@@ -4,16 +4,27 @@ Editable mindmaps from your notes' headings and lists.
 
 ![Mindmap Studio](docs/screenshot.png)
 
-Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and nested `-` lists become nodes. Edit the map directly, and every change is written back to the note as plain Markdown, touching only the lines you changed.
+Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` lists become nodes. Edit the map directly, and every change is written back to the file as plain Markdown, touching only the lines you changed.
+
+## Two kinds of map
+
+| | Map of a note | Map file |
+| --- | --- | --- |
+| What it is | Another view of a note you also read and write as text | A file that is a map first, marked `mindmap-studio: map` in its properties |
+| Opening it | Shows the text; the map opens with a command | Shows the map |
+| Nodes, labels, callouts, images in nodes | Yes, saved in the note | Yes, saved in the map file |
+| Images and videos anywhere on the map | No, so the note stays free of them | Yes |
+| How to get one | Run **Open current note as mindmap** on any note | Run **Create mindmap from current note**, **Turn current note into a map file** or **Create new mindmap** |
 
 ## Features
 
-- **Any note works.** No special syntax or frontmatter required. Headings and lists (including numbered lists and `- [ ]` tasks) become nodes; paragraphs, code blocks and tables stay attached to the node above them.
-- **Or a map of its own.** Make a separate map file from a note: images, labels and changes on the map then stay out of the note, and the two no longer affect each other.
+- **Any note works.** A note needs no special syntax or frontmatter to be shown as a map. Headings and lists (including numbered lists and `- [ ]` tasks) become nodes; paragraphs, code blocks and tables stay attached to the node above them.
+- **Or a map of its own.** Make a separate map file from a note, so that what you do on the map stays out of the note, or turn the note itself into a map file.
+- **Images and videos anywhere.** On a map file, drop pictures and clips into empty space, as on a whiteboard. Resize them, let them snap into line, play videos in place, or attach one to a node so that it moves and folds with it.
 - **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically.
 - **Edit on the map.** Rename, add, delete, reorder and indent/outdent nodes; undo and redo.
 - **Drag and drop with preview.** Drop on a node's top or bottom edge to insert before or after it, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
-- **Drag to the other side.** Dragging a top-level node to the left or right pins it there; untouched nodes keep balancing automatically.
+- **Drag to the other side.** Dragging a top-level node to the left or right keeps it there, and automatic balancing stops: every other top-level node stays on the side it is on.
 - **Minimal diffs.** Only the edited lines change; list markers, indentation and blank lines elsewhere are preserved.
 - **Stays in sync.** Edits in the editor update the map immediately.
 - **Linked maps.** `[[wikilinks]]` in nodes are clickable: follow one to open that note as a mindmap, and use Back to return.
@@ -21,7 +32,7 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 - **Jump to the section.** Clicking a node (or moving to it with the arrow keys) scrolls the note's open editor to that line and outlines the section in yellow for a moment. A note behind another tab is brought to the front. The map keeps focus, so you can keep navigating.
 - **Callouts.** Add a speech-bubble note that points at a node, for a formula or a side remark that should not be a child node. Drag it wherever you like; it stays there.
 - **Node notes.** Give a node its own note for longer writing. A 📝 icon on the node opens it in a pane beside the map, ready to type in.
-- **Images in nodes.** Paste a screenshot onto a node (or drop an image file on it), as in XMind. The picture sits in the node box with the text above or below it, and the note shows it too.
+- **Images in nodes.** Paste a screenshot onto a node (or drop an image file on it), as in XMind. The picture sits in the node box with the text above or below it, and shows in the Markdown too.
 - **Hide nodes.** Leave bookkeeping sections (progress, review dates…) out of the map without removing them from the note. Hidden nodes can be shown faded and brought back at any time.
 - **Use the selection.** The selected node's Markdown, with its children, becomes the page's text selection: `Ctrl/Cmd` + `C` copies it, and plugins that read the current selection (such as AI chat sidebars) receive it.
 - **Remembers your view.** Zoom, position and folded branches are kept when you go Back and Forward and when Obsidian restarts.
@@ -29,7 +40,7 @@ Mindmap Studio turns an ordinary Markdown note into a mindmap: `#` headings and 
 ## Usage
 
 Open a note and run **Mindmap Studio: Open current note as mindmap** from the command palette, or click the ribbon icon. It opens where the *Open in* setting says.
-To turn the note's own tab into the map instead, run **Mindmap Studio: Show current note as mindmap in this tab**.
+To show the map in the note's own tab instead, run **Mindmap Studio: Show current note as mindmap in this tab**. Neither changes the note. A map file needs no command: click it in the file explorer.
 
 | Action | Keys / mouse |
 | --- | --- |
@@ -51,21 +62,34 @@ To turn the note's own tab into the map instead, run **Mindmap Studio: Show curr
 | Label a line | Double-click the line or its label, or `Shift` + `F2` for the line into the selected node; save an empty label to remove it |
 | Add a callout | Right-click a node → **Add callout**; drag the bubble to move it, double-click it to edit; **Remove callout** or an empty text removes it |
 | Add a note to a node | Right-click it → **Add note**: a note named after the node is created in your default folder for new notes, linked from the node's line, and opened beside the map to type in. Click 📝 to open it again; **Delete note** removes the link and moves the note to the trash |
-| Add an image to a node | Select it and paste (`Ctrl/Cmd` + `V`), or drop an image file on it; the file is saved where Obsidian saves attachments. Right-click → **Image size**, **Text above/below image**, **Remove image** (the file is kept) |
+| Add an image to a node | Select it and paste (`Ctrl/Cmd` + `V`), or drop an image on it from the desktop or the file explorer; a new file is saved where Obsidian saves attachments. Right-click → **Image size**, **Text above/below image**, **Remove image** (the file is kept) |
 | Hide a node (with subtree) | Right-click it → **Hide from mindmap** |
 | Show hidden nodes | Right-click → **Show hidden nodes** (faded, this tab only); right-click one → **Show in mindmap** to bring it back |
 
 ## Map files
 
-A map file is a map kept apart from your notes. Opening one, from the file explorer or a link, shows the map.
+A map file opens as a map wherever you open it: from the file explorer, the quick switcher or a link.
 
 | Command | What it does |
 | --- | --- |
 | **Create mindmap from current note** | Copies the note's headings and lists into `<note> mindmap.md` beside it and shows it in the same tab. The note is not changed, and later edits to either one do not reach the other |
+| **Turn current note into a map file** | Makes the note itself a map file, without a copy: adds `mindmap-studio: map` to its properties and changes nothing else |
 | **Create new mindmap** | Starts an empty map in your default folder for new notes |
 | **Open map file as Markdown** | Shows the file's text in the editor; **Show current note as mindmap in this tab** goes back |
 
-It is an ordinary Markdown file with `mindmap-studio: map` in its properties, so links, backlinks and search work. Remove that property to make it a normal note again. Node notes (📝) are not copied: both maps link to the same ones.
+It is still an ordinary Markdown file, so links, backlinks and search work. Remove the `mindmap-studio` property to make it a normal note again. **Create mindmap from current note** does not copy node notes (📝): both maps link to the same ones.
+
+### Images and videos on a map file
+
+| Action | Keys / mouse |
+| --- | --- |
+| Add | Drop an image or video in empty space, from the desktop or the file explorer; paste an image with no node, or only the root, selected; or right-click empty space → **Add image or video…** |
+| Move, resize | Drag its middle, or an edge or corner. It snaps to nodes, other objects and a grid; hold Alt to turn that off |
+| Attach to a node | Right-click it → **Attach to a node…**, then click the node. It then moves, folds and hides with the node; **Detach** undoes it |
+| Play a video | Double-click it; click elsewhere on the map to pause |
+| Remove | Select it and press Delete. The file stays in the vault |
+
+Deleting a node also removes what is attached to it from the map; undo brings both back. On the map of an ordinary note, dropping a file in empty space changes nothing and tells you how to get a map file.
 
 ## Settings
 
@@ -80,7 +104,7 @@ It is an ordinary Markdown file with `mindmap-studio: map` in its properties, so
 
 ## Frontmatter
 
-When you drag a top-level node to a side (in the balanced layout), the plugin records which side each top-level node is on in the note's frontmatter, so your arrangement is kept:
+When you drag a top-level node to a side (in the balanced layout), the plugin records which side each top-level node is on in the frontmatter, so your arrangement is kept:
 
 ```yaml
 mindmap-left:
@@ -92,7 +116,7 @@ mindmap-right:
 
 Remove these properties to return to automatic balancing. In the "Right only" layout nothing is written.
 
-## Comments in your note
+## What is written in the file
 
 Line labels, callouts and hidden nodes are stored as Obsidian comments at the end of the node's line, so they stay with the node when you rename or move it, and they do not show in reading view:
 
@@ -115,13 +139,31 @@ A node's image is an ordinary embed at the start or the end of its line; the ord
 - corner ![[corner.png|400]]
 ```
 
-You can also type these comments and links yourself in the editor; delete one to remove the label or callout, or show the node again. `dx`/`dy` is where you dragged the callout, relative to the node; without it the callout sits above the node.
+A map file with images or videos in empty space also ends with one block that holds their links, places and sizes. It is a comment, so reading view does not show it. Files are ordinary links there, so renaming or moving them in Obsidian keeps them on the map. The block appears with the first image or video and goes with the last. A node that something is attached to gets an `id` comment on its line:
+
+````markdown
+- corner %%mindmap: id=n1%%
+
+%%mindmap-objects
+m1: [[corner.png]]
+m2: [[demo.mp4]]
+```json
+{
+"m1": { "x": 420, "y": -130, "w": 300, "h": 200 },
+"m2": { "node": "n1", "x": 160, "y": 40, "w": 320, "h": 180 }
+}
+```
+%%
+````
+
+You can also type the labels, callouts, `hide` comments and links yourself in the editor; delete one to remove the label or callout, or show the node again. `dx`/`dy` is where you dragged the callout, relative to the node; without it the callout sits above the node.
 
 ## Notes
 
 - Desktop only.
 - The plugin does not use the network and collects no data.
 - Nodes show plain text; links show their display text.
+- Videos play if Obsidian can decode them. One that it cannot, and a file that is missing, shows as a box with its name.
 
 ## License
 

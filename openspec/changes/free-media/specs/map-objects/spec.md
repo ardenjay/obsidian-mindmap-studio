@@ -38,7 +38,7 @@ Obsidian's attachment setting says. Each addition SHALL be one undoable edit.
 
 ### Requirement: Ordinary notes get no objects
 On the map of a note that is not a map file, dropping or pasting in empty space SHALL leave the note
-unchanged and show a notice naming *Create mindmap from current note*. The menu item SHALL NOT be offered.
+unchanged and show a notice naming *Turn current note into a map file* and *Create mindmap from current note*. The menu item SHALL NOT be offered.
 
 #### Scenario: Drop on a note's map
 - **WHEN** the user drops an image in empty space on the map of an ordinary note

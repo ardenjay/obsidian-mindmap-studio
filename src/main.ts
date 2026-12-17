@@ -1,6 +1,6 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { normalizeSettings, type Settings } from "./core/appearance";
-import { EMPTY_MAP, isMapFrontmatter, mapFromNote } from "./core/map-file";
+import { EMPTY_MAP, isMapFrontmatter, mapFromNote, markAsMap } from "./core/map-file";
 import { uniqueNotePath } from "./core/notes";
 import { RecentMaps } from "./core/recent-maps";
 import { MindmapSettingTab } from "./settings";
@@ -67,6 +67,18 @@ export default class MindmapStudioPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "turn-into-map",
+      name: "Turn current note into a map file",
+      checkCallback: checking => {
+        const leaf = this.app.workspace.getMostRecentLeaf();
+        const file = this.noteIn(leaf);
+        if (!leaf || !file || this.isMapFile(file.path)) return false;
+        if (!checking) void this.turnIntoMap(file, leaf);
+        return true;
+      },
+    });
+
+    this.addCommand({
       id: "create-map",
       name: "Create new mindmap",
       callback: () => {
@@ -120,6 +132,17 @@ export default class MindmapStudioPlugin extends Plugin {
     const text = leaf.view instanceof MarkdownView ? leaf.view.getViewData() : await this.app.vault.read(file);
     await this.createMap(file.parent?.path ?? "/", `${file.basename} mindmap`,
       path => mapFromNote(text, this.app.metadataCache.fileToLinktext(file, path, true)), leaf);
+  }
+
+  /** Mark the note itself as a map file; nothing is copied */
+  private async turnIntoMap(file: TFile, leaf: WorkspaceLeaf): Promise<void> {
+    try {
+      // The editor may hold text it has not saved yet
+      if (leaf.view instanceof MarkdownView) await leaf.view.save();
+      await this.app.vault.process(file, markAsMap);
+    } catch (err) { new Notice(`Cannot change ${file.path}: ${(err as Error).message}`); return; }
+    new Notice(`“${file.basename}” is now a map file.`);
+    if (leaf.view instanceof MarkdownView) await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: file.path } });
   }
 
   private async createMap(folder: string, name: string, text: (path: string) => string, leaf: WorkspaceLeaf | null): Promise<void> {

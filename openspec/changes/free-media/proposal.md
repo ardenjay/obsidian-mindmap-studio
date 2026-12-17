@@ -17,6 +17,8 @@ This is step 2 of 3. Step 3 adds web pages, YouTube and lines between objects.
   there as ordinary links, so Obsidian updates them when a file is renamed or moved.
 - On the map of an ordinary note nothing changes: the note is not given such a block, and the map says how
   to make a map file instead.
+- **Turn current note into a map file** marks the active note as a map file, for a note that was only ever used
+  as a map. No copy is made.
 - Images inside nodes work as before.
 
 ## Capabilities
@@ -25,7 +27,7 @@ This is step 2 of 3. Step 3 adds web pages, YouTube and lines between objects.
 - `map-objects`: storing, drawing, placing, moving, resizing and attaching free images and videos.
 
 ### Modified Capabilities
-<!-- none -->
+- `map-files`: a command that turns a note into a map file in place.
 
 ## Impact
 

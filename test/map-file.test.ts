@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyEdit } from "../src/core/edit";
-import { EMPTY_MAP, isMapFrontmatter, mapFromNote } from "../src/core/map-file";
+import { EMPTY_MAP, isMapFrontmatter, isMapText, mapFromNote, markAsMap } from "../src/core/map-file";
 import { parse, type MindNode } from "../src/core/parse";
 
 const md = (...lines: string[]) => lines.join("\n") + "\n";
@@ -63,5 +63,21 @@ describe("standalone-map-files 1 map file content", () => {
       expect(r.ok).toBe(true);
       if (r.ok) { expect(shape(r.text)).toEqual(["x", [["n", []]]]); expect(r.text).toContain("mindmap-studio: map\n"); }
     }
+  });
+});
+
+describe("free-media 6 turn a note into a map file", () => {
+  it.each([
+    ["no frontmatter", "# A\n- b\n", "---\nmindmap-studio: map\n---\n# A\n- b\n"],
+    ["an empty note", "", "---\nmindmap-studio: map\n---\n"],
+    ["CRLF", "# A\r\n", "---\r\nmindmap-studio: map\r\n---\r\n# A\r\n"],
+    ["other properties, formatting kept", "---\ntags:   [a,b]  # mine\nup: '[[X]]'\n---\n- b\n", "---\ntags:   [a,b]  # mine\nup: '[[X]]'\nmindmap-studio: map\n---\n- b\n"],
+    ["empty frontmatter", "---\n---\n- b\n", "---\nmindmap-studio: map\n---\n- b\n"],
+    ["another value", "---\nmindmap-studio: note\nx: 1\n---\n- b\n", "---\nmindmap-studio: map\nx: 1\n---\n- b\n"],
+    ["a rule at the top, not frontmatter", "---\n# A\n", "---\nmindmap-studio: map\n---\n---\n# A\n"],
+  ])("%s", (_name, from, to) => {
+    expect(markAsMap(from)).toBe(to);
+    expect(isMapText(to)).toBe(true);
+    expect(markAsMap(to)).toBe(to);
   });
 });

@@ -66,6 +66,12 @@ function readKey(f: Front, key: string): string[] {
   return f.lines.slice(r[0] + 1, r[1]).map(l => unquote(content(l).replace(/^\s+-\s?/, ""))).filter(s => s !== "");
 }
 
+/** The values of one frontmatter key */
+export function readKeys(text: string, key: string): string[] {
+  const f = frontOf(splitLines(text));
+  return f ? readKey(f, key) : [];
+}
+
 export function readSides(text: string): Sides {
   const f = frontOf(splitLines(text));
   return f ? { left: readKey(f, KEY.left), right: readKey(f, KEY.right) } : { left: [], right: [] };
@@ -106,6 +112,16 @@ function writeSides(text: string, next: Sides): string {
 /** 整組寫入兩側清單（只動這兩個欄位） */
 export function setSides(text: string, sides: Sides): string {
   return writeSides(text, sides);
+}
+
+/** Set one frontmatter key to a plain value; every other line stays as it is */
+export function setKey(text: string, key: string, value: string): string {
+  const lines = splitLines(text), eol = eolOf(lines), line = `${key}: ${value}${eol}`;
+  const f = frontOf(lines);
+  if (!f) return [`---${eol}`, line, `---${eol}`, ...lines].join("");
+  const r = keyRange(f, key);
+  lines.splice(r ? r[0] : f.end, r ? r[1] - r[0] : 0, line);
+  return lines.join("");
 }
 
 const without = (xs: string[], x: string) => xs.filter(s => s !== x);

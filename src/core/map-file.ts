@@ -4,12 +4,22 @@
  */
 import { findFootnotes, footnoteDefs } from "./footnotes";
 import { content, indentWidth, parse, type MindNode } from "./parse";
-import { readSides, setSides } from "./sides";
+import { readKeys, readSides, setKey, setSides } from "./sides";
 
 const KEY = "mindmap-studio", VALUE = "map";
 
 export function isMapFrontmatter(fm: Record<string, unknown> | null | undefined): boolean {
   return fm?.[KEY] === VALUE;
+}
+
+/** The same from the text, which is newer than Obsidian's cache right after an edit */
+export function isMapText(text: string): boolean {
+  return readKeys(text, KEY)[0] === VALUE;
+}
+
+/** Turn a note into a map file in place: only the marker is added (free-media decision 1) */
+export function markAsMap(text: string): string {
+  return isMapText(text) ? text : setKey(text, KEY, VALUE);
 }
 
 /** A map with only its root */

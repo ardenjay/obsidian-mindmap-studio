@@ -5,7 +5,7 @@
  * through onUnloadFile / onLoadFile.
  */
 type Cb = (...a: unknown[]) => unknown;
-const el = () => ({ focus() {}, addClass() {}, removeClass() {}, setCssProps() {}, empty() {}, addEventListener() {} });
+const el = () => ({ focus() {}, addClass() {}, removeClass() {}, toggleClass() {}, setCssProps() {}, empty() {}, addEventListener() {} });
 
 export class TFile { path = ""; basename = ""; extension = "md"; }
 export const makeFile = (path: string): TFile =>
@@ -15,6 +15,7 @@ export class Scope { constructor(_parent?: unknown) {} register() {} }
 export class Menu {}
 export class Notice { constructor(_m?: string) {} }
 export class AbstractInputSuggest { constructor(_app: unknown, _el: unknown) {} }
+export class FuzzySuggestModal { constructor(_app: unknown) {} setPlaceholder() {} }
 export const normalizePath = (p: string) => p;
 
 export class ItemView {

@@ -15,7 +15,7 @@ export interface NodeImage {
   place: ImagePlace;
 }
 
-const EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 
 /** One image embed: `![[…]]` or `![alt](url)` / `![alt](<url>)` with an optional title (decision 1) */
 const EMBED = String.raw`(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\((?:<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\))`;
@@ -31,7 +31,7 @@ export function parseImage(raw: string): { linkpath: string; width: number | nul
   const wiki = /^!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(raw);
   if (wiki) {
     const linkpath = wiki[1]!.split("#")[0]!.trim();
-    if (!EXT.test(linkpath)) return null;
+    if (!IMAGE_EXT.test(linkpath)) return null;
     const w = WIDTH.exec((wiki[2] ?? "").trim());
     return { linkpath, width: w ? Number(w[1]) : null };
   }
@@ -40,7 +40,7 @@ export function parseImage(raw: string): { linkpath: string; width: number | nul
   let url = (mdl[2] ?? mdl[3] ?? "").trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;               // only files in the vault
   try { url = decodeURIComponent(url); } catch { /* keep as written */ }
-  if (!EXT.test(url)) return null;
+  if (!IMAGE_EXT.test(url)) return null;
   const alt = mdl[1]!;
   const w = /(?:^|\|)(\d+)(?:x\d+)?$/.exec(alt);
   return { linkpath: url, width: w ? Number(w[1]) : null };

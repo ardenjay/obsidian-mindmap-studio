@@ -17,7 +17,10 @@ object's way; selecting several objects; grouping; changing which object is on t
 ## Decisions
 
 1. **Only map files have objects.** Otherwise a note would again have to accommodate its map. On another
-   note's map, dropping a file in empty space shows a notice that names *Create mindmap from current note*.
+   note's map, dropping a file in empty space shows a notice that names *Turn current note into a map file* and
+   *Create mindmap from current note*. The first only sets the frontmatter marker, with our own line edit:
+   Obsidian's `processFrontMatter` would rewrite the formatting of the other properties. The marker alone adds
+   no object block; the block appears with the first object and goes with the last.
 2. **One block at the end of the file.** Links stay outside the JSON, because Obsidian does not update
    links written inside it. One object per line keeps diffs and sync conflicts small.
 
@@ -27,8 +30,8 @@ object's way; selecting several objects; grouping; changing which object is on t
    m2: [[demo.mp4]]
    ```json
    {
-   "m1": {"x": 420, "y": -130, "w": 300, "h": 200},
-   "m2": {"node": "n1", "x": 160, "y": 40, "w": 320, "h": 180}
+   "m1": { "x": 420, "y": -130, "w": 300, "h": 200 },
+   "m2": { "node": "n1", "x": 160, "y": 40, "w": 320, "h": 180 }
    }
    ```
    %%
@@ -49,7 +52,7 @@ object's way; selecting several objects; grouping; changing which object is on t
    If two lines carry one id, the first one has it.
 7. **Attaching is explicit:** *Attach to a node…* in the object's menu, then click the node. Attaching by
    dropping an object on a node was rejected: it would happen by accident, and cover the node. A thin
-   dashed line shows the link. *Detach* leaves the object where it is.
+   dashed line behind the nodes shows the link. *Detach* leaves the object where it is.
 8. **Losing the node.** Deleting a node on the map also removes the objects attached to its subtree, in the
    same undo step; files are kept. If the id disappears by an edit elsewhere, the object is drawn as a free
    one so it is never lost from sight.

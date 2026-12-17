@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ notices: [] as string[] }));
 vi.mock("obsidian", () => {
   class TFile { path = ""; basename = ""; extension = "md"; parent = { path: "VIO" }; }
-  class MarkdownView { constructor(public file: TFile, private data: string) {} getViewData() { return this.data; } getViewType() { return "markdown"; } }
+  class MarkdownView { constructor(public file: TFile, private data: string) {} getViewData() { return this.data; } getViewType() { return "markdown"; }
+    async save() { (this.file as unknown as { saved: string }).saved = this.data; } }
   class WorkspaceLeaf { async setViewState() {} }
   class Plugin {
     commands: unknown[] = [];
@@ -29,7 +30,7 @@ async function setup(opts: { view?: "note" | "map"; marked?: boolean; taken?: st
   const { MindmapView } = await import("../src/view/MindmapView");
   const file = Object.assign(new TFile(), { path: "VIO/VIO.md", basename: "VIO" });
   const text = opts.text ?? "# A\npara\n- b\n";
-  const states: unknown[] = [];
+  const states: unknown[] = [], written: string[] = [];
   const leaf = {
     view: opts.view === "map" ? new (MindmapView as never as new (f: unknown) => unknown)(file)
       : new (MarkdownView as never as new (f: unknown, d: string) => unknown)(file, text),
@@ -40,6 +41,11 @@ async function setup(opts: { view?: "note" | "map"; marked?: boolean; taken?: st
     vault: {
       on: () => ({}),
       read: async () => text,
+      // What the editor saved; on the map, what is in the file
+      process: async (f: { saved?: string }, fn: (t: string) => string) => {
+        if (opts.fail) throw new Error("disk full");
+        written.push(fn(f.saved ?? (opts.view === "map" ? text : "stale")));
+      },
       getAbstractFileByPath: (p: string) => p === file.path ? file : files.has(p) ? {} : null,
       create: async (p: string, d: string) => {
         if (opts.fail) throw new Error("disk full");
@@ -61,7 +67,7 @@ async function setup(opts: { view?: "note" | "map"; marked?: boolean; taken?: st
     if (c.callback) c.callback(); else c.checkCallback!(false);
     await new Promise(r => setTimeout(r, 0));
   };
-  return { files, states, run, offered: (id: string) => p.commands.find(x => x.id === id)!.checkCallback!(true) };
+  return { files, states, written, run, offered: (id: string) => p.commands.find(x => x.id === id)!.checkCallback!(true) };
 }
 const shown = (file: string) => ({ type: "mindmap-studio-view", active: true, state: { file } });
 
@@ -94,6 +100,25 @@ describe("standalone-map-files 3 commands", () => {
     await run("create-map");
     expect([...files]).toEqual([["Inbox/Untitled mindmap.md", "---\nmindmap-studio: map\n---\n"]]);
     expect(states).toEqual([shown("Inbox/Untitled mindmap.md")]);
+  });
+  it("turns a note into a map file in place, with what is still unsaved in the editor, and shows the map", async () => {
+    const { files, states, written, run } = await setup();
+    await run("turn-into-map");
+    expect(written).toEqual(["---\nmindmap-studio: map\n---\n# A\npara\n- b\n"]);
+    expect([files.size, states]).toEqual([0, [shown("VIO/VIO.md")]]);
+  });
+  it("from the note's map, the tab stays as it is", async () => {
+    const { states, written, run } = await setup({ view: "map" });
+    await run("turn-into-map");
+    expect([written.length, states]).toEqual([1, []]);
+    expect(h.notices[0]).toContain("VIO");
+  });
+  it("is not offered on a map file, and a failed write shows a notice and leaves the tab", async () => {
+    expect((await setup({ view: "map", marked: true })).offered("turn-into-map")).toBe(false);
+    const { states, run } = await setup({ fail: true });
+    await run("turn-into-map");
+    expect(states).toEqual([]);
+    expect(h.notices[0]).toContain("disk full");
   });
   it("a failed create shows a notice and leaves the tab", async () => {
     const { states, run } = await setup({ fail: true });

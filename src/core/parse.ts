@@ -5,6 +5,7 @@
  * （見 design.md 決策 1）。剖析時保留每一行原本的換行字元，編輯才能做到「沒改的行逐字不變」。
  */
 import { NOTE_LINK } from "./notes";
+import { findBlock, treeEnd } from "./object-block";
 import { LEADING_IMAGE, TRAILING_IMAGE, parseImage, type NodeImage } from "./images";
 
 export type NodeKind = "root" | "heading" | "list";
@@ -23,6 +24,8 @@ export interface MindNode {
   edge: string | null;
   /** Left out of the mindmap with its subtree (hide-nodes): a trailing `%%mindmap: hide%%` comment, peeled off `text` */
   hidden: boolean;
+  /** Id that free objects attached to the node name it by (free-media): a trailing `%%mindmap: id=n1%%` comment; null when absent */
+  id: string | null;
   /** A list item explaining a code line ("Line 4: …"), left out of the map like a hidden node (skip-code-line-notes) */
   skipped: boolean;
   /** Speech-bubble note beside the node (callouts): a trailing `%%callout[ dx=… dy=…]: …%%` comment; null when absent */
@@ -90,7 +93,7 @@ export function indentWidth(ws: string): number {
 }
 
 function node(kind: NodeKind, text: string, level: number, line: number, task: MindNode["task"]): MindNode {
-  return { kind, text, level, line, task, edge: null, hidden: false, skipped: false, callout: null, note: null, image: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
+  return { kind, text, level, line, task, edge: null, hidden: false, id: null, skipped: false, callout: null, note: null, image: null, bodyStart: Math.max(line, 0), bodyEnd: 0, end: 0,
            prefix: "", suffix: "", indent: "", bullet: "", children: [] };
 }
 
@@ -100,6 +103,10 @@ export const EDGE = /\s*%%edge:\s*((?:(?!%%).)*?)\s*%%$/;
 /** Trailing hide comment (hide-nodes design decision 1); spaces inside are optional */
 export const HIDE = /\s*%%\s*mindmap:\s*hide\s*%%$/;
 export const HIDE_MARK = "%%mindmap: hide%%";
+
+/** Trailing node id comment (free-media decision 6) */
+export const ID = /\s*%%\s*mindmap:\s*id=([\w-]+)\s*%%$/;
+export const ID_MARK = (id: string) => `%%mindmap: id=${id}%%`;
 
 /** Trailing callout comment (callouts decision 1): optional offset, then the text, which cannot contain `%%` */
 export const CALLOUT = /\s*%%callout(?:\s+dx=(-?\d+(?:\.\d+)?)\s+dy=(-?\d+(?:\.\d+)?))?\s*:\s*((?:(?!%%).)*?)\s*%%$/;
@@ -133,6 +140,8 @@ function split(n: MindNode, line: string, tail: string): void {
     if (m) { text = text.slice(0, m.index); n.edge = m[1]!; continue; }
     const h = HIDE.exec(text);
     if (h) { text = text.slice(0, h.index); n.hidden = true; continue; }
+    const d = ID.exec(text);
+    if (d) { text = text.slice(0, d.index); n.id = d[1]!; continue; }
     const ti = n.image === null ? TRAILING_IMAGE.exec(text) : null;
     const tim = ti && parseImage(ti[1]!);
     if (ti && tim) { text = text.slice(0, ti.index); n.image = { raw: ti[1]!, ...tim, place: "below" }; continue; }
@@ -176,10 +185,15 @@ export function parse(text: string, title: string): ParsedNote {
     if (close > 0) skipUntil = close;
   }
 
+  // The block of free objects is not part of the tree (free-media decision 3)
+  const block = findBlock(lines);
+  const end = treeEnd(lines, block);
+
   let fence: string | null = null;              // 目前所在圍欄的開頭（如 "```"、"~~~~"）
 
   lines.forEach((raw, i) => {
     if (i <= skipUntil) return;
+    if (block && i >= block.start && i < block.end) { lists = []; return; }
     const line = content(raw);
     let m: RegExpExecArray | null;
 
@@ -223,14 +237,14 @@ export function parse(text: string, title: string): ParsedNote {
   });
 
   // 本身範圍：到下一個節點為止；子樹範圍：到最後一個子孫的本身範圍為止
-  order.forEach((n, k) => { n.bodyEnd = order[k + 1]?.line ?? lines.length; });
+  order.forEach((n, k) => { n.bodyEnd = order[k + 1]?.line ?? end; });
   const fillEnd = (n: MindNode): number => {
     n.end = n.bodyEnd;
     for (const c of n.children) n.end = Math.max(n.end, fillEnd(c));
     return n.end;
   };
   fillEnd(root);
-  root.end = lines.length;
+  root.end = end;
 
   return { root, lines };
 }
