@@ -1,11 +1,12 @@
 /**
- * Free images and videos of a map file (free-media): reading and writing their block, attaching them to nodes,
- * and where they are on the map. Pure functions: (text, operation) → new text, as in edit.ts.
+ * Free images and videos of a map file (free-media) and arrows (map-arrows): reading and writing their block,
+ * attaching objects to nodes, and where they are on the map. Pure functions: (text, operation) → new text, as in edit.ts.
  */
 import type { Box } from "./layout";
 import { parse, splitLines, type MindNode } from "./parse";
 import { lift, putBack } from "./object-block";
 import { nodeAt, setNodeId, type EditResult, type Path } from "./edit";
+import { readArrow, ROOT_END, type Heads, type MapArrow } from "./arrows";
 
 export interface MapObject {
   id: string;
@@ -17,15 +18,21 @@ export interface MapObject {
   node: string | null;
 }
 
+/** An end of an arrow, as the user picked it */
+export type ArrowEnd = { path: Path; expect: string } | { object: string };
+
 interface Place { x: number; y: number; w: number; h: number }
 export type ObjectOp =
   | { type: "addObjects"; items: (Place & { link: string })[] }
   | ({ type: "setObject"; id: string } & Place)
   | { type: "removeObject"; id: string }
   | { type: "attachObject"; id: string; path: Path; expect: string; x: number; y: number }
-  | { type: "detachObject"; id: string; x: number; y: number };
+  | { type: "detachObject"; id: string; x: number; y: number }
+  | { type: "addArrow"; from: ArrowEnd; to: ArrowEnd }
+  | { type: "setArrow"; id: string; label?: string; heads?: Heads; reverse?: boolean }
+  | { type: "removeArrow"; id: string };
 export const isObjectOp = (op: { type: string }): op is ObjectOp =>
-  ["addObjects", "setObject", "removeObject", "attachObject", "detachObject"].includes(op.type);
+  ["addObjects", "setObject", "removeObject", "attachObject", "detachObject", "addArrow", "setArrow", "removeArrow"].includes(op.type);
 export type ObjectResult = EditResult | { ok: false; reason: "unreadable" };
 
 // ── The block ───────────────────────────────────────────────────────────────
@@ -57,12 +64,12 @@ function readBlock(text: string): Block | null {
   return { head: lines.slice(1, open).filter(l => l.trim() !== "").map(raw => ({ raw, ...linkOf(raw) })), data };
 }
 
-/** One entry per line, so diffs and sync conflicts stay small (decision 2) */
+/** One entry per line, with no `%%` in it that would end the comment, so diffs and sync conflicts stay small (decision 2) */
 function writeBlock(b: Block, eol: string): string {
   const entries = Object.entries(b.data);
   if (!entries.length && !b.head.length) return "";
   const json = entries.map(([id, v], i) =>
-    `${JSON.stringify(id)}: ${JSON.stringify(v, null, 1).replace(/\n\s*/g, " ")}${i < entries.length - 1 ? "," : ""}`);
+    `${JSON.stringify(id)}: ${JSON.stringify(v, null, 1).replace(/\n\s*/g, " ").replace(/%%/g, "\\u0025%")}${i < entries.length - 1 ? "," : ""}`);
   return ["%%mindmap-objects", ...b.head.map(h => h.raw), "```json", "{", ...json, "}", "```", "%%", ""].join(eol);
 }
 
@@ -76,11 +83,14 @@ function objectsOf(b: Block): MapObject[] {
   });
 }
 
-export function readObjects(text: string): { objects: MapObject[]; broken: boolean } {
+const arrowsOf = (data: Record<string, unknown>): MapArrow[] =>
+  Object.entries(data).flatMap(([id, d]) => (isRecord(d) ? readArrow(id, d) : null) ?? []);
+
+export function readObjects(text: string): { objects: MapObject[]; arrows: MapArrow[]; broken: boolean } {
   const l = lift(splitLines(text));
-  if (!l) return { objects: [], broken: false };
+  if (!l) return { objects: [], arrows: [], broken: false };
   const b = l.closed ? readBlock(l.block) : null;
-  return b ? { objects: objectsOf(b), broken: false } : { objects: [], broken: true };
+  return b ? { objects: objectsOf(b), arrows: arrowsOf(b.data), broken: false } : { objects: [], arrows: [], broken: true };
 }
 
 // ── Operations ──────────────────────────────────────────────────────────────
@@ -103,6 +113,26 @@ function dropUnusedId(rest: string, data: Record<string, unknown>, id: string | 
   return n ? setNodeId(note, n, null) : rest;
 }
 
+/** The id to name a node by, written on its line if it has none of its own yet */
+function nodeIdFor(rest: string, data: Record<string, unknown>, path: Path, expect: string): { rest: string; id: string } | null {
+  const note = parse(rest, "");
+  const n = nodeAt(note.root, path);
+  if (!n || (n.kind !== "root" && n.text !== expect)) return null;
+  if (n.kind === "root") return { rest, id: ROOT_END };
+  const all = nodesOf(note.root);
+  // A line copied with its id does not own it: the first one does (free-media decision 6)
+  if (n.id && all.find(x => x.id === n.id) === n) return { rest, id: n.id };
+  const id = firstFree("n", x => all.some(a => a.id === x) || names(data, x));
+  return { rest: setNodeId(note, n, id), id };
+}
+
+/** Remove the arrows that start or end at one of these; returns the ids at their other ends */
+function dropArrows(data: Record<string, unknown>, gone: Set<string>): string[] {
+  const out = arrowsOf(data).filter(a => gone.has(a.from) || gone.has(a.to));
+  for (const a of out) delete data[a.id];
+  return out.flatMap(a => [a.from, a.to]);
+}
+
 export function applyObjectOp(text: string, op: ObjectOp): ObjectResult {
   const lines = splitLines(text);
   const l = lift(lines);
@@ -113,9 +143,42 @@ export function applyObjectOp(text: string, op: ObjectOp): ObjectResult {
 
   if (op.type === "addObjects") {
     for (const it of op.items) {
-      const id = firstFree("m", x => x in b.data || b.head.some(h => h.id === x));
+      const id = firstFree("m", x => x in b.data || b.head.some(h => h.id === x) || names(b.data, x));
       b.head.push({ raw: `${id}: [[${it.link}]]`, id, link: it.link });
       b.data[id] = place(it);
+    }
+  } else if (op.type === "addArrow") {
+    const ends: string[] = [];
+    for (const end of [op.from, op.to]) {
+      if ("object" in end) {
+        if (!isRecord(b.data[end.object])) return { ok: false, reason: "stale" };
+        ends.push(end.object);
+        continue;
+      }
+      const got = nodeIdFor(rest, b.data, end.path, end.expect);
+      if (!got) return { ok: false, reason: "stale" };
+      ({ rest } = got);
+      ends.push(got.id);
+    }
+    const [from, to] = ends as [string, string];
+    if (from === to || arrowsOf(b.data).some(a => a.from === from && a.to === to)) return { ok: false, reason: "invalid" };
+    b.data[firstFree("a", x => x in b.data)] = { from, to };
+  } else if (op.type === "setArrow" || op.type === "removeArrow") {
+    const d = b.data[op.id], a = isRecord(d) ? readArrow(op.id, d) : null;
+    if (!isRecord(d) || !a) return { ok: false, reason: "stale" };
+    if (op.type === "removeArrow") {
+      delete b.data[op.id];
+      for (const id of [a.from, a.to]) rest = dropUnusedId(rest, b.data, id);
+    } else {
+      const next: Record<string, unknown> = { ...d };
+      if (op.reverse) {
+        if (arrowsOf(b.data).some(x => x.from === a.to && x.to === a.from)) return { ok: false, reason: "invalid" };
+        next.from = a.to; next.to = a.from;
+      }
+      const label = (op.label ?? a.label).trim(), heads = op.heads ?? a.heads;
+      if (label) next.label = label; else delete next.label;
+      if (heads !== "end") next.heads = heads; else delete next.heads;
+      b.data[op.id] = next;
     }
   } else {
     const d = b.data[op.id];
@@ -126,7 +189,7 @@ export function applyObjectOp(text: string, op: ObjectOp): ObjectResult {
       case "removeObject":
         delete b.data[op.id];
         b.head = b.head.filter(h => h.id !== op.id);
-        rest = dropUnusedId(rest, b.data, was);
+        for (const id of [was, ...dropArrows(b.data, new Set([op.id]))]) rest = dropUnusedId(rest, b.data, id);
         break;
       case "detachObject": {
         const { node: _, ...free } = d;
@@ -135,17 +198,11 @@ export function applyObjectOp(text: string, op: ObjectOp): ObjectResult {
         break;
       }
       case "attachObject": {
-        const note = parse(rest, "");
-        const n = nodeAt(note.root, op.path);
-        if (!n || (n.kind !== "root" && n.text !== op.expect)) return { ok: false, reason: "stale" };
-        if (n.kind === "root") return { ok: false, reason: "invalid" };
-        const all = nodesOf(note.root);
-        let id = n.id;
-        // A line copied with its id does not own it: the first one does (decision 6)
-        if (!id || all.find(x => x.id === id) !== n) {
-          id = firstFree("n", x => all.some(a => a.id === x) || names(b.data, x));
-          rest = setNodeId(note, n, id);
-        }
+        if (!op.path.length) return { ok: false, reason: "invalid" };
+        const got = nodeIdFor(rest, b.data, op.path, op.expect);
+        if (!got) return { ok: false, reason: "stale" };
+        const { id } = got;
+        ({ rest } = got);
         b.data[op.id] = { ...d, node: id, x: round(op.x), y: round(op.y) };
         if (was !== id) rest = dropUnusedId(rest, b.data, was);
         break;
@@ -160,10 +217,27 @@ export function applyObjectOp(text: string, op: ObjectOp): ObjectResult {
 export interface Placed { box: Box; node: MindNode | null }
 const centre = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
-/** Where each object is drawn; one whose node is folded away or hidden is left out (decisions 5, 6 and 8) */
-export function placeObjects(objects: MapObject[], root: MindNode, boxes: Map<MindNode, Box>): Map<string, Placed> {
+/** The first node carrying an id owns it */
+function idOwners(root: MindNode): Map<string, MindNode> {
   const owners = new Map<string, MindNode>();
   for (const n of nodesOf(root)) if (n.id && !owners.has(n.id)) owners.set(n.id, n);
+  return owners;
+}
+
+/** What an arrow's end is on the map: its box, and the node if it is one; null while it is not drawn (map-arrows decision 7) */
+export function arrowEnds(root: MindNode, boxes: Map<MindNode, Box>, placed: Map<string, Placed>): (end: string) => Placed | null {
+  const owners = idOwners(root);
+  return end => {
+    const object = placed.get(end);
+    if (object) return { box: object.box, node: null };
+    const node = end === ROOT_END ? root : owners.get(end), box = node && boxes.get(node);
+    return node && box ? { box, node } : null;
+  };
+}
+
+/** Where each object is drawn; one whose node is folded away or hidden is left out (decisions 5, 6 and 8) */
+export function placeObjects(objects: MapObject[], root: MindNode, boxes: Map<MindNode, Box>): Map<string, Placed> {
+  const owners = idOwners(root);
   const out = new Map<string, Placed>();
   for (const o of objects) {
     const node = (o.node && owners.get(o.node)) || null;
@@ -190,14 +264,21 @@ export function joinLine(a: Box, b: Box): { x1: number; y1: number; x2: number; 
   return { x1: p.x + dx * s, y1: p.y + dy * s, x2: q.x - dx * t, y2: q.y - dy * t };
 }
 
-/** Text after a node was deleted: objects attached to nodes that went with it go too (decision 8) */
-export function withoutOrphans(before: string, after: string, block: string, closed: boolean): string {
+/**
+ * The tree's text and the block after a node was deleted: objects attached to nodes that went with it go too
+ * (decision 8), and the arrows of all of them (map-arrows decision 8).
+ */
+export function withoutOrphans(before: string, after: string, block: string, closed: boolean): { rest: string; block: string } {
   const b = closed ? readBlock(block) : null;
-  if (!b) return block;
+  if (!b) return { rest: after, block };
   const ids = (t: string) => new Set(nodesOf(parse(t, "").root).flatMap(n => n.id ?? []));
   const left = ids(after), gone = new Set([...ids(before)].filter(id => !left.has(id)));
   const drop = new Set(Object.entries(b.data).filter(([, d]) => isRecord(d) && typeof d.node === "string" && gone.has(d.node)).map(([id]) => id));
-  if (!drop.size) return block;
-  return writeBlock({ head: b.head.filter(h => !h.id || !drop.has(h.id)), data: Object.fromEntries(Object.entries(b.data).filter(([id]) => !drop.has(id))) },
-    /\r?\n/.exec(block)?.[0] ?? "\n");
+  const data = Object.fromEntries(Object.entries(b.data).filter(([id]) => !drop.has(id)));
+  const loose = dropArrows(data, new Set([...gone, ...drop]));
+  if (!drop.size && !loose.length) return { rest: after, block };
+  return {
+    rest: loose.reduce((t, id) => dropUnusedId(t, data, id), after),
+    block: writeBlock({ head: b.head.filter(h => !h.id || !drop.has(h.id)), data }, /\r?\n/.exec(block)?.[0] ?? "\n"),
+  };
 }

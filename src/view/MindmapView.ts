@@ -26,7 +26,8 @@ import { flashLines } from "./flash-effects";
 import type { EditorView } from "@codemirror/view";
 import { isMapFrontmatter, isMapText } from "../core/map-file";
 import { mediaBox, mediaKind, type MediaKind } from "../core/media";
-import { applyObjectOp, isObjectOp, joinLine, placeObjects, readObjects, relativeTo, type MapObject, type ObjectOp, type Placed } from "../core/objects";
+import { applyObjectOp, arrowEnds, isObjectOp, joinLine, placeObjects, readObjects, relativeTo, type ArrowEnd, type MapObject, type ObjectOp, type Placed } from "../core/objects";
+import { arrowRoute, type Heads, type MapArrow } from "../core/arrows";
 import { handleAt, snapMove, snapResize } from "../core/snap";
 import { MediaModal } from "./MediaModal";
 import { naturalSize, ObjectLayer } from "./ObjectLayer";
@@ -53,7 +54,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const DRAG_THRESHOLD = 4;
 /** Free objects (free-media): how close, in screen pixels, an edge snaps and can be grabbed for resizing */
 const SNAP_REACH = 6, EDGE_REACH = 8;
-const UNREADABLE = "The image and video data in this map file cannot be read, so it is not changed. Open the file as Markdown to repair the block at its end.";
+const UNREADABLE = "The data for images, videos and arrows in this map file cannot be read, so it is not changed. Open the file as Markdown to repair the block at its end.";
 /** 原位置橙色小標記的大小 */
 const PLACEHOLDER = { w: 36, h: 14 };
 
@@ -94,6 +95,14 @@ export class MindmapView extends FileView implements HoverParent {
   private selectedObject: string | null = null;
   /** The object whose node the next click picks */
   private attaching: string | null = null;
+  /** Arrows between any two things, only on map files (map-arrows decision 2) */
+  private arrows: MapArrow[] = [];
+  private selectedArrow: string | null = null;
+  /** Where the arrow starts whose other end the next click picks */
+  private arrowFrom: ArrowEnd | null = null;
+  private arrowLayer: SVGGElement | null = null;
+  /** Middle of each drawn arrow, where its label and the label's editor sit */
+  private arrowMid = new Map<string, { x: number; y: number }>();
   /** Pointer position in the window, while it is over the map; pasted images go there */
   private pointer: { x: number; y: number } | null = null;
   private toldUnreadable = false;
@@ -193,8 +202,10 @@ export class MindmapView extends FileView implements HoverParent {
     this.centered = false;
     this.root = null;
     this.selectedObject = null;
+    this.selectedArrow = null;
     this.toldUnreadable = false;
     this.setAttaching(null);
+    this.setArrowFrom(null);
     await this.reload();
   }
 
@@ -287,11 +298,13 @@ export class MindmapView extends FileView implements HoverParent {
     this.root = parse(text, this.file.basename).root;
     this.footnotes = footnoteDefs(text);
     this.isMap = isMapText(text);
-    const read = this.isMap ? readObjects(text) : { objects: [], broken: false };
+    const read = this.isMap ? readObjects(text) : { objects: [], arrows: [], broken: false };
     this.objects = read.objects;
+    this.arrows = read.arrows;
     if (read.broken && !this.toldUnreadable) new Notice(UNREADABLE);
     this.toldUnreadable = read.broken;
     if (!this.objects.some(o => o.id === this.selectedObject)) this.selectedObject = null;
+    if (!this.arrows.some(a => a.id === this.selectedArrow)) this.selectedArrow = null;
     this.collapsed = carryOver(foldKeys, this.root);
     this.selected = [...carryOver(selKeys, this.root)][0] ?? null;
     // A node hidden meanwhile (e.g. from the editor) cannot stay selected: keys would act on it unseen
@@ -552,7 +565,9 @@ export class MindmapView extends FileView implements HoverParent {
     this.calloutLayer = callouts;
     const joins = document.createElementNS(SVG_NS, "g");
     this.layer?.joinsIn(joins);
-    this.stage.append(joins, edges, labels, nodes, callouts);
+    // Over the tree's lines, behind the nodes (map-arrows decision 5)
+    const arrows = this.arrowLayer = document.createElementNS(SVG_NS, "g");
+    this.stage.append(joins, edges, labels, arrows, nodes, callouts);
     this.edgeMid = new Map();
     const labelled: { mid: { x: number; y: number }; textWidth: number }[] = [];
 
@@ -606,6 +621,7 @@ export class MindmapView extends FileView implements HoverParent {
     }
     this.maskEdges(edges, edgeLabelHoles(labelled), edgeMaskRegion([...boxes.values()]));
     this.drawObjects(boxes);
+    this.drawArrows(root, boxes);
     void this.math.flush();
     return boxes;
   }
@@ -899,6 +915,7 @@ export class MindmapView extends FileView implements HoverParent {
     this.selected = n;
     this.selectedObject = null;
     this.layer?.select(null);
+    this.markArrow(null);
     for (const el of Array.from(this.stage.querySelectorAll(".mindmap-studio-node"))) {
       el.toggleClass("is-selected", (el as unknown as { _node: MindNode })._node === n);
     }
@@ -1059,6 +1076,8 @@ export class MindmapView extends FileView implements HoverParent {
   private onContextMenu(e: MouseEvent): void {
     if (this.input || !this.root) return;
     e.preventDefault();
+    const arrow = this.arrowAt(e.target);
+    if (arrow) { this.showArrowMenu(arrow, e); return; }
     const n = this.nodeAt(e.target) ?? this.calloutAt(e.target);
     const menu = new Menu();
     if (n) {
@@ -1066,6 +1085,7 @@ export class MindmapView extends FileView implements HoverParent {
       const path = pathOf(this.root, n);
       // First in the menu, on every node (show-node-in-editor decision 3)
       menu.addItem(i => i.setTitle("Show in editor").setIcon("pencil-line").onClick(() => void this.showInEditor(n)));
+      if (this.isMap && path) this.addArrowItem(menu, { path, expect: n.text });
       menu.addSeparator();
       if (n.kind !== "root" && path) {
         // Node notes (node-notes decision 7)
@@ -1173,16 +1193,15 @@ export class MindmapView extends FileView implements HoverParent {
     input.addEventListener("blur", () => void finish(true));
   }
 
-  /** Input on the line into n (edge-labels): Enter/blur saves, Esc cancels, empty removes the label */
-  private startEdgeEdit(n: MindNode): void {
-    if (n.kind === "root" || !this.root) return;
-    const mid = this.edgeMid.get(n);
-    if (!mid) return;
+  /**
+   * A one-line input centred on a point of the map, for texts that are not a node's: Enter/blur hands the trimmed text
+   * to `save` if it changed, Esc cancels
+   */
+  private openInput(cls: string, placeholder: string, current: string, mid: { x: number; y: number }, w: number, h: number,
+                    save: (value: string) => Promise<unknown>): void {
     this.input?.remove();
-    const current = n.edge ?? "";
-    const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input is-edge", type: "text", value: current });
-    input.placeholder = "Line label";
-    const w = 160, h = (EDGE_FONT + 12) * Math.max(this.zoom, 1);
+    const input = this.contentEl.createEl("input", { cls: `mindmap-studio-input ${cls}`, type: "text", value: current });
+    input.placeholder = placeholder;
     input.setCssProps({
       "--mm-input-x": `${this.pan.x + mid.x * this.zoom - w / 2}px`,
       "--mm-input-y": `${this.pan.y + mid.y * this.zoom - h / 2}px`,
@@ -1201,9 +1220,8 @@ export class MindmapView extends FileView implements HoverParent {
       this.input = null;
       this.contentEl.focus();
       this.syncSelectionText(true);   // the editor's selection went with it; the node's takes over again
-      const path = this.root && pathOf(this.root, n);
-      if (!path || !commit || input.value.trim() === current) return;
-      await this.apply({ type: "setEdge", path, expect: n.text, label: input.value });
+      const value = input.value.trim();
+      if (commit && value !== current) await save(value);
     };
     input.addEventListener("keydown", e => {
       e.stopPropagation();
@@ -1213,51 +1231,27 @@ export class MindmapView extends FileView implements HoverParent {
     input.addEventListener("blur", () => void finish(true));
   }
 
-  /**
-   * Input over n's callout, or over where a new one will appear (callouts decision 6): Enter/blur saves, Esc cancels,
-   * empty removes it. The offset is kept.
-   */
-  private startCalloutEdit(n: MindNode): void {
-    if (n.kind === "root" || !this.root) return;
-    const nb = this.boxes.get(n);
-    if (!nb) return;
-    this.input?.remove();
-    const current = n.callout?.text ?? "";
-    const shape = calloutShape(nb, this.calloutSizeOf(current), this.calloutOffset(n, nb, current));
-    const input = this.contentEl.createEl("input", { cls: "mindmap-studio-input is-callout", type: "text", value: current });
-    input.placeholder = "Callout";
-    const w = Math.max(shape.box.w * this.zoom, 200), h = (CALLOUT_FONT + 12) * Math.max(this.zoom, 1);
-    const cx = this.pan.x + (shape.box.x + shape.box.w / 2) * this.zoom;
-    const cy = this.pan.y + (shape.box.y + shape.box.h / 2) * this.zoom;
-    input.setCssProps({
-      "--mm-input-x": `${cx - w / 2}px`,
-      "--mm-input-y": `${cy - h / 2}px`,
-      "--mm-input-w": `${w}px`,
-      "--mm-input-h": `${h}px`,
-    });
-    this.input = input;
-    input.focus();
-    input.select();
-
-    let finished = false;
-    const finish = async (commit: boolean) => {
-      if (finished) return;
-      finished = true;
-      input.remove();
-      this.input = null;
-      this.contentEl.focus();
-      this.syncSelectionText(true);   // the editor's selection went with it; the node's takes over again
+  /** Input on the line into n (edge-labels); an empty text removes the label */
+  private startEdgeEdit(n: MindNode): void {
+    const mid = this.edgeMid.get(n);
+    if (n.kind === "root" || !this.root || !mid) return;
+    this.openInput("is-edge", "Line label", n.edge ?? "", mid, 160, (EDGE_FONT + 12) * Math.max(this.zoom, 1), async label => {
       const path = this.root && pathOf(this.root, n);
-      const value = input.value.trim();
-      if (!path || !commit || value === current) return;
-      await this.apply({ type: "setCallout", path, expect: n.text, callout: { ...(n.callout ?? {}), text: value } });
-    };
-    input.addEventListener("keydown", e => {
-      e.stopPropagation();
-      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); void finish(true); }
-      if (e.key === "Escape") { e.preventDefault(); void finish(false); }
+      if (path) await this.apply({ type: "setEdge", path, expect: n.text, label });
     });
-    input.addEventListener("blur", () => void finish(true));
+  }
+
+  /** Input over n's callout, or over where a new one will appear (callouts decision 6); empty removes it. The offset is kept. */
+  private startCalloutEdit(n: MindNode): void {
+    const nb = this.boxes.get(n);
+    if (n.kind === "root" || !this.root || !nb) return;
+    const current = n.callout?.text ?? "";
+    const { box } = calloutShape(nb, this.calloutSizeOf(current), this.calloutOffset(n, nb, current));
+    const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+    this.openInput("is-callout", "Callout", current, mid, Math.max(box.w * this.zoom, 200), (CALLOUT_FONT + 12) * Math.max(this.zoom, 1), async text => {
+      const path = this.root && pathOf(this.root, n);
+      if (path) await this.apply({ type: "setCallout", path, expect: n.text, callout: { ...(n.callout ?? {}), text } });
+    });
   }
 
   /**
@@ -1398,6 +1392,7 @@ export class MindmapView extends FileView implements HoverParent {
     e.stopPropagation();
     layer.stop();
     if (this.attaching) { this.setAttaching(null); return; }
+    if (this.arrowFrom) { void this.arrowTo({ object: id }); return; }
     this.selectObject(id);
     if (e.detail >= 2 && layer.play(id)) return;
 
@@ -1419,6 +1414,7 @@ export class MindmapView extends FileView implements HoverParent {
         : snapMove({ ...from.box, x: from.box.x + mx, y: from.box.y + my }, targets, tol);
       box = next.box;
       layer.move(id, box, from.node ? joinLine(anchor, box) : null, next.guides);
+      this.drawArrows(root, this.boxes, new Map(this.placed).set(id, { ...from, box }), id);
     };
     const cleanup = () => {
       this.dragging = false;
@@ -1458,6 +1454,7 @@ export class MindmapView extends FileView implements HoverParent {
       menu.addItem(i => i.setTitle("Detach").setIcon("unlink")
         .onClick(() => void this.apply({ type: "detachObject", id: o.id, ...relativeTo(p.box, rb) })));
     }
+    this.addArrowItem(menu, { object: o.id });
     if (file) menu.addItem(i => i.setTitle("Open file").setIcon("file").onClick(() => void this.app.workspace.getLeaf("tab").openFile(file)));
     menu.addSeparator();
     menu.addItem(i => i.setTitle("Remove from map").setIcon("trash-2").onClick(() => void this.apply({ type: "removeObject", id: o.id })));
@@ -1468,6 +1465,7 @@ export class MindmapView extends FileView implements HoverParent {
   private setAttaching(id: string | null): void {
     this.attaching = id;
     this.contentEl.toggleClass("is-attaching", id !== null);
+    if (id) this.setArrowFrom(null);
     if (id) { this.contentEl.focus(); new Notice("Click the node to attach it to. Esc cancels."); }
   }
 
@@ -1478,6 +1476,119 @@ export class MindmapView extends FileView implements HoverParent {
     if (n.kind === "root") { new Notice("Choose a node other than the centre: an object that is not attached already keeps its place from the centre."); return; }
     const p = this.placed.get(id), nb = this.boxes.get(n), path = pathOf(this.root, n);
     if (p && nb && path) void this.apply({ type: "attachObject", id, path, expect: n.text, ...relativeTo(p.box, nb) });
+  }
+
+  // ── Arrows (map-arrows) ─────────────────────────────────────────────────────
+
+  /** All arrows, or only those of one object, while it is dragged */
+  private drawArrows(root: MindNode, boxes: Map<MindNode, Box>, placed = this.placed, object?: string): void {
+    const g = this.arrowLayer;
+    if (!g) return;
+    const redraw = (a: MapArrow | undefined) => !object || a?.from === object || a?.to === object;
+    for (const el of Array.from(g.children)) if (redraw(this.arrowAt(el) ?? undefined)) el.remove();
+    const rb = boxes.get(root);
+    if (!rb || !this.arrows.length) return;
+    const at = arrowEnds(root, boxes, placed), middle = rb.x + rb.w / 2;
+    const all = [...boxes.values(), ...[...placed.values()].map(p => p.box)];
+    for (const a of this.arrows) {
+      if (!redraw(a)) continue;
+      this.arrowMid.delete(a.id);
+      const from = at(a.from), to = at(a.to);
+      if (!from || !to) continue;
+      // Two nodes one above the other have others between them: go round, away from the root (decision 4)
+      const bow = !from.node || !to.node ? null : from.box.x + from.box.w / 2 < middle ? "left" : "right";
+      const el = this.drawArrow(a, arrowRoute(from.box, to.box, bow, all.filter(b => b !== from.box && b !== to.box)));
+      if ([from, to].some(x => x.node && this.faded.has(x.node))) el.addClass("is-hidden");
+      g.appendChild(el);
+    }
+  }
+
+  private drawArrow(a: MapArrow, route: ReturnType<typeof arrowRoute>): SVGGElement {
+    const g = document.createElementNS(SVG_NS, "g");
+    g.addClass("mindmap-studio-arrow");
+    if (a.id === this.selectedArrow) g.addClass("is-selected");
+    (g as unknown as { _arrow: string })._arrow = a.id;
+    const path = (d: string, cls: string) => {
+      const el = document.createElementNS(SVG_NS, "path");
+      el.setAttribute("d", d);
+      el.addClass(cls);
+      g.appendChild(el);
+    };
+    const triangle = (p: { x: number; y: number }[]) => path(`M${p.map(v => `${v.x},${v.y}`).join(" L")} Z`, "mm-arrow-head");
+    path(route.path("none"), "mm-arrow-hit");            // wide and invisible, easy to click
+    path(route.path(a.heads), "mm-arrow-line");
+    if (a.heads !== "none") triangle(route.head);
+    if (a.heads === "both") triangle(route.tail);
+    if (a.label) {
+      const text = document.createElementNS(SVG_NS, "text");
+      text.setAttribute("x", String(route.mid.x));
+      text.setAttribute("y", String(route.mid.y));
+      text.textContent = a.label;
+      g.appendChild(text);
+    }
+    this.arrowMid.set(a.id, route.mid);
+    return g;
+  }
+
+  private arrowAt(target: EventTarget | null): MapArrow | null {
+    const g = (target as Element | null)?.closest?.(".mindmap-studio-arrow");
+    const id = g && (g as unknown as { _arrow: string })._arrow;
+    return this.arrows.find(a => a.id === id) ?? null;
+  }
+
+  /** Only the style changes, so the second press of a double-click meets the same element */
+  private markArrow(id: string | null): void {
+    this.selectedArrow = id;
+    for (const el of Array.from(this.stage.querySelectorAll(".mindmap-studio-arrow"))) {
+      el.toggleClass("is-selected", (el as unknown as { _arrow: string })._arrow === id);
+    }
+  }
+
+  private selectArrow(id: string): void {
+    this.select(null);
+    this.markArrow(id);
+  }
+
+  private startArrowEdit(id: string): void {
+    const a = this.arrows.find(x => x.id === id), mid = this.arrowMid.get(id);
+    if (!a || !mid) return;
+    this.openInput("is-edge", "Arrow label", a.label, mid, 160, (EDGE_FONT + 12) * Math.max(this.zoom, 1), label => this.apply({ type: "setArrow", id, label }));
+  }
+
+  private showArrowMenu(a: MapArrow, e: MouseEvent): void {
+    this.selectArrow(a.id);
+    const menu = new Menu();
+    menu.addItem(i => i.setTitle("Edit label").setIcon("type").onClick(() => this.startArrowEdit(a.id)));
+    menu.addItem(i => i.setTitle("Reverse direction").setIcon("arrow-left-right").onClick(() => void this.apply({ type: "setArrow", id: a.id, reverse: true })));
+    menu.addSeparator();
+    for (const [title, heads] of [["Heads: end", "end"], ["Heads: both", "both"], ["Heads: none", "none"]] as [string, Heads][]) {
+      menu.addItem(i => i.setTitle(title).setChecked(a.heads === heads).onClick(() => void this.apply({ type: "setArrow", id: a.id, heads })));
+    }
+    menu.addSeparator();
+    menu.addItem(i => i.setTitle("Remove arrow").setIcon("trash-2").onClick(() => void this.apply({ type: "removeArrow", id: a.id })));
+    menu.showAtMouseEvent(e);
+  }
+
+  /** Drawing takes two steps, as attaching does (decision 3): the menu item, then a click on the target */
+  private addArrowItem(menu: Menu, from: ArrowEnd): void {
+    menu.addItem(i => i.setTitle("Draw arrow to…").setIcon("move-up-right").onClick(() => this.setArrowFrom(from)));
+  }
+
+  private setArrowFrom(from: ArrowEnd | null): void {
+    if (from) this.setAttaching(null);
+    this.arrowFrom = from;
+    this.contentEl.toggleClass("is-linking", from !== null);
+    if (from) { this.contentEl.focus(); new Notice("Click what the arrow should point to. Esc cancels."); }
+  }
+
+  private async arrowTo(to: ArrowEnd | null): Promise<void> {
+    const from = this.arrowFrom;
+    this.setArrowFrom(null);
+    if (!from || !to) return;
+    const had = new Set(this.arrows.map(a => a.id));
+    if (!await this.apply({ type: "addArrow", from, to })) return;
+    const made = this.arrows.find(a => !had.has(a.id));
+    if (made) this.selectArrow(made.id);
   }
 
   /** The file n's note link points to, or null when it does not resolve */
@@ -1596,6 +1707,9 @@ export class MindmapView extends FileView implements HoverParent {
     });
     if (reason === "unreadable") { new Notice(UNREADABLE); return false; }
     if (reason === "stale") { new Notice("The note changed in the meantime; this edit was not saved."); return false; }
+    if (reason === "invalid" && (op.type === "addArrow" || op.type === "setArrow")) {
+      new Notice("There is already an arrow in that direction, or both ends are the same.");
+    }
     if (reason) return false;                                  // 做不到的操作（例如沒有兄弟可交換）：不做事
     // 第二步：左右固定清單用 Obsidian 的 frontmatter API 寫（publish-prep 決策 2）
     const next = sides as Sides | null;
@@ -1701,19 +1815,20 @@ export class MindmapView extends FileView implements HoverParent {
 
   private onKey(e: KeyboardEvent): void {
     if (this.input || !this.root || this.layer?.inPlayer(e.target)) return;
-    if (e.key === "Escape" && (this.attaching || this.selectedObject)) {
+    if (e.key === "Escape" && (this.attaching || this.arrowFrom || this.selectedObject || this.selectedArrow)) {
       e.preventDefault();
       e.stopPropagation();
-      if (this.attaching) this.setAttaching(null); else { this.layer?.stop(); this.select(null); }
+      if (this.attaching) this.setAttaching(null); else if (this.arrowFrom) this.setArrowFrom(null); else { this.layer?.stop(); this.select(null); }
       return;
     }
     const action = keyToAction(e);
     if (!action) return;
-    // An object is selected, not a node: keys that act on nodes do nothing (free-media)
-    if (this.selectedObject && action !== "undo" && action !== "redo") {
+    // An object or an arrow is selected, not a node: keys that act on nodes do nothing (free-media, map-arrows)
+    const arrow = this.selectedArrow;
+    if ((this.selectedObject || arrow) && action !== "undo" && action !== "redo") {
       e.preventDefault();
       e.stopPropagation();
-      if (action === "delete") void this.apply({ type: "removeObject", id: this.selectedObject });
+      if (action === "delete") void this.apply(arrow ? { type: "removeArrow", id: arrow } : { type: "removeObject", id: this.selectedObject! });
       return;
     }
     e.preventDefault();
@@ -1782,10 +1897,15 @@ export class MindmapView extends FileView implements HoverParent {
     this.layer?.stop();
     if (this.attaching) { this.attachTo(this.nodeAt(e.target)); return; }
     const callout = this.calloutAt(e.target);
+    if (this.arrowFrom) {
+      const n = this.nodeAt(e.target) ?? callout, path = n && pathOf(this.root, n);
+      void this.arrowTo(n && path ? { path, expect: n.text } : null);
+      return;
+    }
     if (callout) { this.onCalloutDown(e, callout); return; }
     const start = { x: e.clientX, y: e.clientY };
     const hit = this.nodeAt(e.target);
-    const edgeHit = hit ? null : this.edgeAt(e.target);
+    const edgeHit = hit ? null : this.edgeAt(e.target), arrowHit = this.arrowAt(e.target);
     const panFrom = { ...this.pan };
     let dragging = false;
 
@@ -1877,6 +1997,11 @@ export class MindmapView extends FileView implements HoverParent {
     const up = (ev: MouseEvent) => {
       cleanup();
       if (!dragging) {
+        if (arrowHit) {
+          this.selectArrow(arrowHit.id);
+          if (e.detail >= 2) this.startArrowEdit(arrowHit.id);
+          return;
+        }
         // Double-click on a line or its label: edit the label (edge-labels)
         if (edgeHit && e.detail >= 2) { this.select(edgeHit); this.startEdgeEdit(edgeHit); return; }
         const links = hit ? findLinks(hit.text) : [];

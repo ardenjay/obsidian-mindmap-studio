@@ -1555,6 +1555,113 @@ try {
   await dropFile(at(-330, 280), "yes.png", "image/png");
   await sleep(1500);
   check("free-media: an image can be placed on it right away", (await objs()).length === 1 && (await readF(TURN)).startsWith(turned + "\n%%mindmap-objects\n"), await readF(TURN));
+
+  // ── map-arrows ──────────────────────────────────────────────────────────────
+  const openMap = async (p, text) => {
+    await page.evaluate(async ([p, t]) => {
+      const f = await window.app.vault.create(p, t);
+      await window.fmLeaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: f.path } });
+      window.app.workspace.setActiveLeaf(window.fmLeaf, { focus: true });
+    }, [p, text]);
+    await sleep(1000);
+    await centre();
+    await sleep(300);
+  };
+  const dataOf = async p => { const m = /```json\n([\s\S]*?)\n```/.exec(await readF(p)); return m ? JSON.parse(m[1]) : null; };
+  const AR = "箭頭.md", AR_TEXT = "---\nmindmap-studio: map\n---\n- 甲\n  - 甲一\n- 乙\n- 丙\n- 丁\n  - 丁一\n";
+  await openMap(AR, AR_TEXT);
+  const arrowInfo = () => fmRoot.evaluate(el => [...el.querySelectorAll(".mindmap-studio-arrow")].map(g => {
+    const line = g.querySelector(".mm-arrow-hit"), m = line.getScreenCTM(), n = line.getTotalLength();
+    const pt = k => { const q = line.getPointAtLength(n * k).matrixTransform(m); return { x: q.x, y: q.y }; };
+    return { from: pt(0), mid: pt(0.5), side: pt(0.3), to: pt(1), cls: g.getAttribute("class"), heads: g.querySelectorAll(".mm-arrow-head").length, label: g.querySelector("text")?.textContent ?? "" };
+  }));
+  const nodeBox = text => fmNode(text).evaluate(g => { const q = g.querySelector("rect").getBoundingClientRect(); return { x: q.x, y: q.y, w: q.width, h: q.height }; });
+  const onEdge = (p, b) => p.x > b.x - 2 && p.x < b.x + b.w + 2 && p.y > b.y - 2 && p.y < b.y + b.h + 2;
+  const link = async (from, to) => { await fmNode(from).click({ button: "right" }); await menuItem("Draw arrow to…").click(); await fmNode(to).click(); await sleep(700); };
+
+  await link("甲一", "丁一");
+  let a = await arrowInfo(), b1 = await nodeBox("甲一"), b2 = await nodeBox("丁一");
+  check("map-arrows: the menu item and a click on another node draw an arrow between them",
+    a.length === 1 && onEdge(a[0].from, b1) && onEdge(a[0].to, b2) && a[0].heads === 1 && a[0].cls.includes("is-selected") &&
+    JSON.stringify(await dataOf(AR)) === '{"a1":{"from":"n1","to":"n2"}}' && (await readF(AR)).includes("  - 甲一 %%mindmap: id=n1%%\n"), JSON.stringify({ a, b1, b2, t: await readF(AR) }));
+  check("map-arrows: arrows are behind the nodes and over the tree's lines", await fmRoot.evaluate(el => {
+    const g = el.querySelector(".mindmap-studio-arrow"), before = (x, y) => !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return before(el.querySelector(".mindmap-studio-edge"), g) && before(g, el.querySelector(".mindmap-studio-node"));
+  }));
+  await page.keyboard.press("Escape");
+  check("map-arrows: Esc ends the selection", !(await arrowInfo())[0].cls.includes("is-selected"));
+  await page.mouse.dblclick(a[0].mid.x, a[0].mid.y);
+  await sleep(200);
+  await page.keyboard.type("導致");
+  await page.keyboard.press("Enter");
+  await sleep(700);
+  a = await arrowInfo();
+  check("map-arrows: double-click on the line writes a label", a[0]?.label === "導致" && (await dataOf(AR)).a1.label === "導致", JSON.stringify(a));
+  const arrowMenu = async title => { const q = (await arrowInfo())[0].side; await page.mouse.click(q.x, q.y, { button: "right" }); await menuItem(title).click(); await sleep(700); };
+  await arrowMenu("Heads: both");
+  await arrowMenu("Reverse direction");
+  a = await arrowInfo();
+  check("map-arrows: heads at both ends, and reversed", a[0].heads === 2 && onEdge(a[0].from, b2) && JSON.stringify((await dataOf(AR)).a1) === '{"from":"n2","to":"n1","label":"導致","heads":"both"}', await readF(AR));
+
+  await link("乙", "丙");
+  await fmNode("丙").click({ button: "right" });
+  await menuItem("Draw arrow to…").click();
+  await page.mouse.click(at(0, 320).x, at(0, 320).y);
+  await sleep(300);
+  check("map-arrows: a click in empty space makes no arrow", (await arrowInfo()).length === 2);
+
+  // To an image, which is then dragged: the arrow follows before it is dropped
+  await dropFile(at(0, -260), "pic.png", "image/png");
+  await sleep(1500);
+  o = await objs();
+  await page.mouse.click(mid(o[0]).x, mid(o[0]).y, { button: "right" });
+  await menuItem("Draw arrow to…").click();
+  await fmRoot.locator(".mindmap-studio-node.is-root-tier").click();
+  await sleep(700);
+  check("map-arrows: from an image to the centre", JSON.stringify((await dataOf(AR)).a3) === '{"from":"m1","to":"root"}', await readF(AR));
+  const s0 = (await arrowInfo()).at(-1).from;
+  await page.mouse.move(mid(o[0]).x, mid(o[0]).y);
+  await page.mouse.down();
+  await page.mouse.move(mid(o[0]).x + 60, mid(o[0]).y + 20, { steps: 4 });
+  const s1 = (await arrowInfo()).at(-1).from, held = (await objs())[0];
+  await page.mouse.up();
+  await sleep(600);
+  check("map-arrows: the arrow follows the image while it is dragged", Math.abs(s1.x - s0.x) + Math.abs(s1.y - s0.y) > 15 && onEdge(s1, held), JSON.stringify({ s0, s1, held }));
+  await page.mouse.click(at(0, 330).x, at(0, 330).y);
+  await page.screenshot({ path: join(SHOTS, "map-arrows.png") });
+
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.toggleFold(v.root.children[0]); });
+  await sleep(300);
+  const whenFolded = (await arrowInfo()).length;
+  await page.evaluate(() => { const v = window.fmLeaf.view; v.toggleFold(v.root.children[0]); });
+  await sleep(300);
+  check("map-arrows: not drawn while an end is folded away, and back", whenFolded === 2 && (await arrowInfo()).length === 3, String(whenFolded));
+
+  before = await readF(AR);
+  a = await arrowInfo();
+  await page.mouse.click(a[1].mid.x, a[1].mid.y);
+  await page.keyboard.press("Delete");
+  await sleep(700);
+  check("map-arrows: Delete removes the arrow, not a node, and ids only it used", (await arrowInfo()).length === 2 && !("a2" in await dataOf(AR)) && (await readF(AR)).includes("- 乙\n- 丙\n"), await readF(AR));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(700);
+  check("map-arrows: undo brings it back", (await readF(AR)) === before && (await arrowInfo()).length === 3);
+  await fmNode("甲").click();
+  await page.keyboard.press("Delete");
+  await sleep(700);
+  check("map-arrows: deleting a branch removes the arrows of its nodes", !("a1" in await dataOf(AR)) && (await readF(AR)).includes("  - 丁一\n"), await readF(AR));
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(700);
+  check("map-arrows: one undo brings the branch and the arrow back", (await readF(AR)) === before, await readF(AR));
+
+  // The map of an ordinary note has none
+  await page.evaluate(async p => { await window.fmLeaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: p } }); }, PLAIN);
+  await sleep(900);
+  await fmNode("海邊").click({ button: "right" });
+  const plainItems = await page.locator(".menu-item-title").allTextContents();
+  await page.keyboard.press("Escape");
+  check("map-arrows: an ordinary note's map has no arrows", !plainItems.includes("Draw arrow to…") && plainItems.includes("Show in editor") && (await readF(PLAIN)) === plainText, plainItems.join());
+
   await page.evaluate(async () => { window.fmLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
   await sleep(500);
   }

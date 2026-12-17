@@ -13,7 +13,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 | What it is | Another view of a note you also read and write as text | A file that is a map first, marked `mindmap-studio: map` in its properties |
 | Opening it, or following a link to it | Shows the text; the map opens with a command | Shows the map |
 | Nodes, labels, callouts, images in nodes | Yes, saved in the note | Yes, saved in the map file |
-| Images and videos anywhere on the map | No, so the note stays free of them | Yes |
+| Images, videos and arrows anywhere on the map | No, so the note stays free of them | Yes |
 | How to get one | Run **Open current note as mindmap** on any note | Run **Create mindmap from current note**, **Turn current note into a map file** or **Create new mindmap** |
 
 ## Features
@@ -21,6 +21,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 - **Any note works.** A note needs no special syntax or frontmatter to be shown as a map. Headings and lists (including numbered lists and `- [ ]` tasks) become nodes; paragraphs, code blocks and tables stay attached to the node above them.
 - **Or a map of its own.** Make a separate map file from a note, so that what you do on the map stays out of the note, or turn the note itself into a map file.
 - **Images and videos anywhere.** On a map file, drop pictures and clips into empty space, as on a whiteboard. Resize them, let them snap into line, play videos in place, or attach one to a node so that it moves and folds with it.
+- **Arrows between anything.** On a map file, draw an arrow from any node, image or video to any other, with a label if you like. The tree does not change.
 - **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically.
 - **Edit on the map.** Rename, add, delete, reorder and indent/outdent nodes; undo and redo.
 - **Drag and drop with preview.** Drop on a node's top or bottom edge to insert before or after it, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
@@ -91,6 +92,17 @@ It is still an ordinary Markdown file, so links, backlinks and search work. Remo
 
 Deleting a node also removes what is attached to it from the map; undo brings both back. On the map of an ordinary note, dropping a file in empty space changes nothing and tells you how to get a map file.
 
+### Arrows on a map file
+
+| Action | Keys / mouse |
+| --- | --- |
+| Draw | Right-click a node, the root, an image or a video → **Draw arrow to…**, then click what it should point to. `Esc` cancels |
+| Label | Double-click the arrow; an empty label removes it |
+| Change | Right-click it → **Reverse direction**, **Heads** (end, both, none) |
+| Remove | Click it and press Delete, or right-click → **Remove arrow** |
+
+An arrow follows its two ends and goes round what is between them. It is hidden while one end is folded away, and goes when you delete a node or object it belongs to; undo brings both back.
+
 ## Settings
 
 | Setting | Options |
@@ -139,7 +151,7 @@ A node's image is an ordinary embed at the start or the end of its line; the ord
 - corner ![[corner.png|400]]
 ```
 
-A map file with images or videos in empty space also ends with one block that holds their links, places and sizes. It is a comment, so reading view does not show it. Files are ordinary links there, so renaming or moving them in Obsidian keeps them on the map. The block appears with the first image or video and goes with the last. A node that something is attached to gets an `id` comment on its line:
+A map file with images, videos or arrows also ends with one block that holds their links, places and sizes, and what each arrow joins. It is a comment, so reading view does not show it. Files are ordinary links there, so renaming or moving them in Obsidian keeps them on the map. The block appears with the first of these and goes with the last. A node that something is attached to, or that an arrow joins, gets an `id` comment on its line:
 
 ````markdown
 - corner %%mindmap: id=n1%%
@@ -150,7 +162,8 @@ m2: [[demo.mp4]]
 ```json
 {
 "m1": { "x": 420, "y": -130, "w": 300, "h": 200 },
-"m2": { "node": "n1", "x": 160, "y": 40, "w": 320, "h": 180 }
+"m2": { "node": "n1", "x": 160, "y": 40, "w": 320, "h": 180 },
+"a1": { "from": "n1", "to": "m1", "label": "see" }
 }
 ```
 %%

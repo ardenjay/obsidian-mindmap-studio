@@ -26,11 +26,11 @@ const texts = (n: MindNode): unknown[] => n.children.map(c => c.children.length 
 
 describe("free-media 1.1 reading and writing the block", () => {
   it("reads links, places and sizes", () => {
-    expect(readObjects(MAP)).toEqual({ broken: false, objects: [
+    expect(readObjects(MAP)).toEqual({ broken: false, arrows: [], objects: [
       { id: "m1", link: "corner.png", x: 420, y: -130, w: 300, h: 200, node: null },
       { id: "m2", link: "sub/demo.mp4", x: 160, y: 40, w: 320, h: 180, node: "n1" },
     ] });
-    expect(readObjects(TREE)).toEqual({ broken: false, objects: [] });
+    expect(readObjects(TREE)).toEqual({ broken: false, arrows: [], objects: [] });
   });
 
   it("reads Markdown links and embeds too, and CRLF files", () => {
@@ -86,14 +86,14 @@ describe("free-media 1.1 reading and writing the block", () => {
 
   it("broken JSON or a cut-off block: nothing is read and edits are refused", () => {
     for (const bad of [MAP.replace('"w": 300,', '"w": '), MAP.slice(0, MAP.indexOf('"m2": {')), MAP.replace(/\{\n"m1"[\s\S]*\n\}\n/, "[]\n")]) {
-      expect(readObjects(bad)).toEqual({ broken: true, objects: [] });
+      expect(readObjects(bad)).toEqual({ broken: true, arrows: [], objects: [] });
       expect(applyObjectOp(bad, { type: "addObjects", items: [{ link: "a.png", x: 0, y: 0, w: 1, h: 1 }] })).toEqual({ ok: false, reason: "unreadable" });
     }
   });
 
   it("an entry without a usable place, or without a link, is not drawn but is kept", () => {
     const t = MAP.replace('"x": 420', '"x": "left"').replace("m2: [[sub/demo.mp4|demo]]\n", "");
-    expect(readObjects(t)).toEqual({ broken: false, objects: [] });
+    expect(readObjects(t)).toEqual({ broken: false, arrows: [], objects: [] });
     expect(ok(applyObjectOp(t, { type: "addObjects", items: [{ link: "a.png", x: 0, y: 0, w: 1, h: 1 }] }))).toContain('"x": "left"');
   });
 

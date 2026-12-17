@@ -23,6 +23,9 @@ empty space; routes that avoid nodes; arrows on ordinary notes.
 4. **A curve between facing sides.** It leaves each box from the side that faces the other. Boxes above one another, such
    as two siblings, are joined by a curve that bows out on the side away from the root, so it does not run
    through the nodes between them. The middle of the curve is the place of the label.
+   When a node or object is in the way (the root, for an arrow between its two sides), the arrow would run behind it
+   and could hide its label or seem to start there. It then goes round: of a fixed set of curves, the one that is
+   shortest, with each box still crossed counting as a detour.
 5. **Drawn over the tree's lines and behind nodes and objects,** in the theme's accent colour, so that it is not taken for
    a branch (solid, dark) or an attachment (thin, dashed).
 6. **Selecting and editing as for line labels:** a wide invisible stroke makes it easy to click. Double-click edits the

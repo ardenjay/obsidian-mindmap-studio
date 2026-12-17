@@ -23,8 +23,8 @@ arrow SHALL NOT be added twice. On the map of an ordinary note the item SHALL NO
 - **THEN** an arrow from the node to the image is shown
 
 ### Requirement: Arrow appearance
-Arrows SHALL be curves between the facing sides of what they join, over the lines of the tree and behind nodes and
-objects, in a style distinct from both tree lines and attachment lines. They SHALL follow their ends, also while an
+Arrows SHALL be curves between the facing sides of what they join, going round others in the way where there is
+room, over the lines of the tree and behind nodes and objects, in a style distinct from both tree lines and attachment lines. They SHALL follow their ends, also while an
 object is dragged, and SHALL NOT change the layout. An arrow SHALL be drawn only when both ends are drawn.
 
 #### Scenario: An end is folded away
@@ -34,6 +34,10 @@ object is dragged, and SHALL NOT change the layout. An arrow SHALL be drawn only
 #### Scenario: Between siblings
 - **WHEN** an arrow joins the first and third of three siblings
 - **THEN** it bows out beside them and does not run through the second
+
+#### Scenario: Between the two sides of the root
+- **WHEN** an arrow joins a node left of the root and one right of it
+- **THEN** it goes over or under the root, and its label can be read
 
 ### Requirement: Edit arrows
 Clicking an arrow SHALL select it. Double-clicking SHALL edit its label in place, and an empty label SHALL remove it. Its

@@ -232,4 +232,21 @@
 .mindmap-studio-object-join, .mindmap-studio-object-guide { pointer-events: none; vector-effect: non-scaling-stroke; }
 .mindmap-studio-object-join { stroke: var(--mm-edge); stroke-width: 1.2; stroke-dasharray: 4 3; }
 .mindmap-studio-object-guide { stroke: var(--mm-preview); stroke-width: 1; }
-.mindmap-studio.is-attaching .mindmap-studio-svg, .mindmap-studio.is-attaching .mindmap-studio-node { cursor: crosshair; }
+.mindmap-studio:is(.is-attaching, .is-linking) :is(.mindmap-studio-svg, .mindmap-studio-node, .mindmap-studio-arrow) { cursor: crosshair; }
+.mindmap-studio.is-linking .mindmap-studio-object { cursor: crosshair; }
+
+/* map-arrows: between any two things, over the tree's lines and behind the nodes */
+.mindmap-studio { --mm-arrow: var(--interactive-accent); }
+.mindmap-studio-arrow { cursor: pointer; }
+.mindmap-studio-arrow .mm-arrow-line { fill: none; stroke: var(--mm-arrow); stroke-width: 1.8; pointer-events: none; }
+.mindmap-studio-arrow .mm-arrow-head { fill: var(--mm-arrow); stroke: none; }
+.mindmap-studio-arrow .mm-arrow-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+.mindmap-studio-arrow:hover .mm-arrow-hit { stroke: var(--mm-arrow); stroke-opacity: .12; }
+.mindmap-studio-arrow.is-selected .mm-arrow-hit { stroke: var(--mm-arrow); stroke-opacity: .22; }
+.mindmap-studio-arrow.is-selected .mm-arrow-line { stroke-width: 2.6; }
+.mindmap-studio-arrow.is-hidden { opacity: .4; }
+/* The canvas colour around the letters breaks the line, as under the tree's line labels */
+.mindmap-studio-arrow text {
+  font-family: var(--font-interface); font-size: 12px; fill: var(--mm-arrow); text-anchor: middle; dominant-baseline: central;
+  paint-order: stroke; stroke: var(--mm-bg); stroke-width: 5px; stroke-linejoin: round; user-select: none;
+}

@@ -115,8 +115,8 @@ export function applyEditCore(text: string, op: EditOp): EditResult {
   if (!l) return editTree(text, op);
   const r = editTree(l.rest, op);
   if (!r.ok) return r;
-  const block = op.type === "delete" ? withoutOrphans(l.rest, r.text, l.block, l.closed) : l.block;
-  return { ...r, text: block ? putBack(r.text, block, l.sep) : r.text };
+  const { rest, block } = op.type === "delete" ? withoutOrphans(l.rest, r.text, l.block, l.closed) : { rest: r.text, block: l.block };
+  return { ...r, text: block ? putBack(rest, block, l.sep) : rest };
 }
 
 function editTree(text: string, op: Exclude<EditOp, { type: "noop" }>): EditResult {
