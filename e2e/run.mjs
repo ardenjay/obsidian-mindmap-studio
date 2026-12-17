@@ -568,6 +568,8 @@ try {
   const [ra, rb, rc, rd, rc1] = await Promise.all(["A", "B", "C", "D", "c1"].map(t => rectOf(t)));
   check("balanced：A、B 在根右側", ra.x > rootR.x + rootR.width && rb.x > rootR.x + rootR.width);
   check("balanced：C、D 在根左側", rc.x + rc.width < rootR.x && rd.x + rd.width < rootR.x, JSON.stringify({ rootR, rc, rd }));
+  check("clockwise-order: A, B down the right side, then C, D up the left; children still top to bottom",
+    ra.y < rb.y && rd.y < rc.y && rc1.y < (await rectOf("c2")).y, JSON.stringify({ ra, rb, rc, rd, rc1 }));
   check("balanced：左側子節點往左展開（c1 在 C 左邊）", rc1.x + rc1.width < rc.x);
   check("balanced：整張圖水平置中", await page.evaluate(() => {
     const svg = document.querySelector(".mindmap-studio-svg").getBoundingClientRect();
@@ -644,15 +646,39 @@ try {
   await sleep(700);
   check("balanced：左側空白處放開 → 成為 C 的第一個子節點", (await read2()).includes("- C\n  - B\n  - c1\n"), await read2());
 
-  // 拖到另一側：復原後，把右側的 A 拖到左側 D 的上緣 → 筆記第一層順序變成 B C A D
+  // 拖到另一側：復原後，把右側的 A 拖到左側 D 的下緣（C 與 D 之間）→ 筆記第一層順序變成 B C A D
   await page.keyboard.press("Control+z");
   await sleep(700);
   check("balanced：復原回原狀", (await read2()) === INITIAL2, await read2());
-  await dragTo("A", "D", "top");
+  await dragTo("A", "D", "bottom");
   const fm2 = await fm(NOTE2);
   check("balanced＋pinned：拖到另一側＝調整第一層順序，並在 frontmatter 固定到該側",
     body(await read2()) === "- B\n- C\n  - c1\n  - c2\n- A\n  - a1\n  - a2\n- D\n" &&
     JSON.stringify(fm2["mindmap-left"]) === '["C","A","D"]' && JSON.stringify(fm2["mindmap-right"]) === '["B"]', JSON.stringify(fm2) + "\n" + await read2());
+
+  // ── clockwise-order: drops and keys on the left side ──────────────────────
+  const downLeft = async () => (await Promise.all(["A", "B", "C", "D"].map(async t => ({ t, r: await rectOf(t) }))))
+    .filter(x => x.r.x < rootR.x).sort((x, y) => x.r.y - y.r.y).map(x => x.t).join("");
+  const inNote = async () => [...body(await read2()).matchAll(/^- (.)/gm)].map(m => m[1]).join("");
+  check("clockwise-order: dropped between C and D, it is between them on the map", (await downLeft()) === "DAC", await downLeft());
+  await dragTo("B", "D", "top");
+  check("clockwise-order: dropped above the top left node, it is the last in the note and at the top left", (await downLeft()) === "BDAC" && (await inNote()) === "CADB", (await downLeft()) + " " + (await inNote()));
+  await page.keyboard.press("Control+z");
+  await sleep(700);
+  const selectedText = () => page.locator(".mindmap-studio-node.is-selected text").first().textContent();
+  await node("C").click();
+  await page.keyboard.press("ArrowUp");
+  const up1 = await selectedText();
+  await page.keyboard.press("ArrowDown");
+  const down1 = await selectedText();
+  await page.keyboard.press("ArrowDown");
+  const down2 = await selectedText();
+  check("clockwise-order: arrow keys on the left go the way they point, and round to the right side", up1 === "A" && down1 === "C" && down2 === "B", [up1, down1, down2].join());
+  await node("C").click();
+  await page.keyboard.press("Alt+ArrowUp");
+  await sleep(700);
+  check("clockwise-order: Alt+↑ on the left moves the node up", (await downLeft()) === "DCA" && (await inNote()) === "BACD", (await downLeft()) + " " + (await inNote()));
+  await page.screenshot({ path: join(SHOTS, "clockwise-order.png") });
 
   // ── pinned-sides：拖到哪側就固定在哪側（記在 frontmatter）──────────────────
   await page.evaluate(async p => {

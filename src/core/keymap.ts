@@ -1,6 +1,7 @@
 /**
  * 鍵盤操作對應（design.md 決策 9）與方向鍵選取的移動規則。純函式，view 只負責接事件。
  */
+import type { Side } from "./layout";
 import type { MindNode } from "./parse";
 
 export type Action =
@@ -31,6 +32,21 @@ export function keyToAction(e: KeyLike): Action | null {
     case "ArrowLeft": return "selectParent";
     case "ArrowRight": return "selectChild";
     default: return null;
+  }
+}
+
+/**
+ * The action in the note's order for a key pressed on the map: up and down swap on a first-level node on the left,
+ * where the order goes upwards (clockwise-order decision 4)
+ */
+export function onMap<A extends Action>(action: A, path: number[], side: Side | undefined): A | "selectUp" | "selectDown" | "moveUp" | "moveDown" {
+  if (path.length !== 1 || side !== "left") return action;
+  switch (action) {
+    case "selectUp": return "selectDown";
+    case "selectDown": return "selectUp";
+    case "moveUp": return "moveDown";
+    case "moveDown": return "moveUp";
+    default: return action;
   }
 }
 

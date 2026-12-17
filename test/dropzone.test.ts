@@ -57,8 +57,8 @@ describe("drag-reorder 5.1 ＋ balanced-layout 2.1 findSlot", () => {
     expect([b(hardware).side, b(camera).side, b(fw).side]).toEqual(["right", "left", "left"]);
   });
 
-  it("游標在節點上：照上／中／下區段（左側也一樣）", () => {
-    expect(findSlot(root, boxes, { x: b(camera).x + 5, y: b(camera).y + 1 }, opts)).toEqual({ node: camera, position: "before" });
+  it("游標在節點上：照上／中／下區段；左側第一層的順序往上，所以上緣是 after（clockwise-order）", () => {
+    expect(findSlot(root, boxes, { x: b(camera).x + 5, y: b(camera).y + 1 }, opts)).toEqual({ node: camera, position: "after" });
     expect(findSlot(root, boxes, { x: b(camera).x + 5, y: b(camera).y + 10 }, opts)).toEqual({ node: camera, position: "inside" });
   });
 
@@ -84,9 +84,9 @@ describe("drag-reorder 5.1 ＋ balanced-layout 2.1 findSlot", () => {
     expect(findSlot(root, boxes, p, opts)).toEqual({ node: camera, position: "before" });
   });
 
-  it("根的左側：只看左側的第一層；超過最後一個 → 成為根的最後一個子節點", () => {
-    expect(findSlot(root, boxes, { x: b(root).x - 15, y: b(camera).y - 5 }, opts)).toEqual({ node: camera, position: "before" });
-    expect(findSlot(root, boxes, { x: b(root).x - 15, y: b(camera).y + 200 }, opts)?.node).toBe(root);
+  it("根的左側：只看左側的第一層；在最上面之上 → 成為根的最後一個子節點；在最下面之下 → 插在左側第一個之前（clockwise-order）", () => {
+    expect(findSlot(root, boxes, { x: b(root).x - 15, y: b(camera).y - 5 }, opts)?.node).toBe(root);
+    expect(findSlot(root, boxes, { x: b(root).x - 15, y: b(camera).y + 40 }, opts)).toEqual({ node: camera, position: "before" });
   });
 
   it("兩側太遠都沒有節點 → null", () => {

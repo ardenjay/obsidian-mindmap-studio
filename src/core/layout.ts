@@ -2,6 +2,7 @@
  * 版面配置：根在中間；第一層節點依筆記順序分兩組，前一組在右、後一組在左，
  * 分界選在兩側總高度最接近處（balanced-layout design 決策 1–3）。右側往右展開、左側往左鏡像展開；
  * 兄弟由上到下不重疊；子樹相對父節點垂直置中。
+ * First-level nodes go round the root clockwise: down the right side, then up the left one (clockwise-order).
  *
  * 純函式：寬高由呼叫端量好傳進來（view 用 canvas 量字寬），這裡只算座標，所以能用固定寬高測。
  */
@@ -133,6 +134,6 @@ export function layout(
   const right = kids.filter(c => sideOf.get(c) === "right"), left = kids.filter(c => sideOf.get(c) === "left");
   const cy = rs.h / 2;
   stack(right, rs.w + gapFor(right), cy - blockOf(right) / 2, "right");
-  stack(left, -gapFor(left), cy - blockOf(left) / 2, "left");
+  stack([...left].reverse(), -gapFor(left), cy - blockOf(left) / 2, "left");
   return pos;
 }

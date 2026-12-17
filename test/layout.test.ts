@@ -171,3 +171,28 @@ describe("pinned-sides 2.1 固定側", () => {
     expect(pos.get(a!)!.y).toBeLessThan(pos.get(d!)!.y);
   });
 });
+
+describe("clockwise-order 1.1 first-level nodes go round the root clockwise", () => {
+  const run = (text: string, pins: Record<string, "left" | "right"> = {}) => {
+    const { root } = parse(text, "n");
+    const pos = layout(root, () => ({ w: 60, h: 20 }), { hGap: 40, vGap: 10 }, () => false, n => pins[n.text]);
+    const down = (side: "left" | "right") => root.children.filter(c => pos.get(c)!.side === side)
+      .sort((a, b) => pos.get(a)!.y - pos.get(b)!.y).map(c => c.text).join("");
+    return { root, pos, right: down("right"), left: down("left") };
+  };
+
+  it("down the right side, then up the left side", () => {
+    expect(run("- a\n- b\n- c\n- d\n")).toMatchObject({ right: "ab", left: "dc" });
+    expect(run("- a\n- b\n- c\n- d\n- e\n- f\n")).toMatchObject({ right: "abc", left: "fed" });
+  });
+
+  it("also when sides are pinned", () => {
+    expect(run("- a\n- b\n- c\n", { a: "left", b: "right", c: "left" })).toMatchObject({ right: "b", left: "ca" });
+  });
+
+  it("below the first level, top to bottom on both sides", () => {
+    const { root, pos } = run("- a\n  - a1\n  - a2\n- b\n  - b1\n  - b2\n");
+    for (const c of root.children) expect(pos.get(c.children[0]!)!.y).toBeLessThan(pos.get(c.children[1]!)!.y);
+    expect(pos.get(root.children[1]!)!.side).toBe("left");
+  });
+});

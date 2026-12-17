@@ -48,7 +48,11 @@ export function findSlot(
   root: MindNode, boxes: Map<MindNode, Box>, p: { x: number; y: number }, o: SlotOptions,
 ): { node: MindNode; position: DropPosition } | null {
   const over = hitTest(boxes, p, n => n === root, o.excluded);
-  if (over) return over;
+  if (over) {
+    // The first level goes upwards on the left, so above a node is after it in the note (clockwise-order decision 3)
+    const upwards = over.position !== "inside" && boxes.get(over.node)!.side === "left" && root.children.includes(over.node);
+    return upwards ? { ...over, position: over.position === "before" ? "after" : "before" } : over;
+  }
 
   const rootBox = boxes.get(root);
   /** 游標在根的哪一側；根的子節點只看那一側（balanced-layout 決策 4） */
@@ -78,7 +82,8 @@ export function findSlot(
   if (o.dragKind === "heading" && parent.kind === "list") return null;     // 標題不進清單
   let kids = kidsOf(parent);
   const center = (c: MindNode) => { const cb = boxes.get(c)!; return cb.y + cb.h / 2; };
-  let k = kids.findIndex(c => center(c) > p.y);
+  const upwards = parent === root && cursorSide === "left";
+  let k = kids.findIndex(c => (upwards ? center(c) < p.y : center(c) > p.y));
   if (k < 0 && parent === root && cursorSide === "right") {
     // 超過右側最後一個：插在左側第一個之前（分界處），沒有左側就成為最後一個子節點
     const all = root.children.filter(c => !o.excluded(c) && boxes.has(c));

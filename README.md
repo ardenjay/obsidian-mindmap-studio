@@ -23,7 +23,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 - **Images and videos anywhere.** On a map file, drop pictures and clips into empty space, as on a whiteboard. Resize them, let them snap into line, play videos in place, or attach one to a node so that it moves and folds with it.
 - **Web pages and YouTube.** On a map file, paste an address to place the live page or video on the map. Double-click to use it.
 - **Arrows between anything.** On a map file, draw an arrow from any node, image or page to any other, with a label if you like. The tree does not change.
-- **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically.
+- **Balanced layout.** The root sits in the middle and top-level branches are split across both sides automatically. They follow the note clockwise: top right, bottom right, bottom left, top left.
 - **Edit on the map.** Rename, add, delete, reorder and indent/outdent nodes; undo and redo.
 - **Drag and drop with preview.** Drop on a node's top or bottom edge to insert before or after it, on its middle to make it a child, or into empty space next to a node. A preview shows where the node will land before you release.
 - **Drag to the other side.** Dragging a top-level node to the left or right keeps it there, and automatic balancing stops: every other top-level node stays on the side it is on.

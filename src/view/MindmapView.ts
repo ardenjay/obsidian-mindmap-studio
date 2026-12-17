@@ -10,7 +10,7 @@ import { dropSide, findSlot, slotKey } from "../core/dropzone";
 import { applyEditCore, dropCheck, sidesAfterEdit, type DropPosition, type EditOp, type Path } from "../core/edit";
 import { History } from "../core/history";
 import { CALLOUT_FONT, calloutShape, calloutSize, defaultCalloutOffset, type Offset } from "../core/callout";
-import { keyToAction, navigate, type Action } from "../core/keymap";
+import { keyToAction, navigate, onMap, type Action } from "../core/keymap";
 import { EDGE_FONT, edgeLabelBox, edgeLabelHoles, edgeLabelSpace, edgeMaskRegion, layout, type Box } from "../core/layout";
 import { findLinks, labelSegments, nodeForSubpath, type Link } from "../core/links";
 import { findMath, mathSize } from "../core/math";
@@ -1893,13 +1893,14 @@ export class MindmapView extends FileView implements HoverParent {
     void this.run(action);
   }
 
-  private async run(action: Action): Promise<void> {
+  private async run(key: Action): Promise<void> {
     if (!this.root) return;
-    if (action === "undo" || action === "redo") return this.undoRedo(action);
+    if (key === "undo" || key === "redo") return this.undoRedo(key);
     const n = this.selected ?? this.root;
     const path = pathOf(this.root, n);
     if (!path) return;
 
+    const action = onMap(key, path, this.boxes.get(n)?.side);
     switch (action) {
       case "selectUp": case "selectDown": case "selectParent": case "selectChild": {
         const p = navigate(this.root, path, action, x => this.collapsed.has(x), this.isHiddenNow);
