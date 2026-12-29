@@ -139,6 +139,8 @@ Remove these properties to return to automatic balancing. In the "Right only" la
 
 ## What is written in the file
 
+To have another AI read or write maps, give it [docs/for-ai.md](docs/for-ai.md): the whole file format, with examples and what to leave alone.
+
 Line labels, callouts and hidden nodes are stored as Obsidian comments at the end of the node's line, so they stay with the node when you rename or move it, and they do not show in reading view:
 
 ```markdown
