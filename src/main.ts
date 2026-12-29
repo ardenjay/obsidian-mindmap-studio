@@ -99,6 +99,19 @@ export default class MindmapStudioPlugin extends Plugin {
       },
     });
 
+    // Act on the map last used in the main area, also while a sidebar has focus (fold-all-commands decision 4)
+    const onMap = (id: string, name: string, act: (v: MindmapView) => void) => this.addCommand({
+      id, name,
+      checkCallback: checking => {
+        const view = this.app.workspace.getMostRecentLeaf()?.view;
+        if (!(view instanceof MindmapView)) return false;
+        if (!checking) act(view);
+        return true;
+      },
+    });
+    onMap("expand-all", "Expand all", v => v.expandAll());
+    onMap("collapse-all", "Collapse all", v => v.collapseAll());
+
     this.addRibbonIcon("git-fork", "Open current note as mindmap", () => {
       const file = this.app.workspace.getActiveFile();
       if (file instanceof TFile && file.extension === "md") void this.open(file);

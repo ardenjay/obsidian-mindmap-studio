@@ -29,6 +29,8 @@ export class ItemView {
   register() {}
   registerEvent() {}
   registerDomEvent() {}
+  actions: string[] = [];
+  addAction(_icon: string, title: string, _cb: Cb) { this.actions.push(title); return el(); }
   async setState(_state: unknown, _result: unknown): Promise<void> {}
   getState(): Record<string, unknown> { return {}; }
 }

@@ -1827,7 +1827,7 @@ try {
   await sleep(500);
   }
 
-  // ── node-web-links: a map of its own tab ──
+  // ── node-web-links and fold-all-commands: a map of its own tab ──
   {
   const WEB = "網址.md";
   const WEB_TEXT = "- Docs: [guide](https://example.com/guide)\n  - 子 1\n    - 孫 1\n- See https://example.com/a_b_c.\n  - 子 2\n" +
@@ -1871,6 +1871,32 @@ try {
   check("node-web-links: a note link and an address share the menu", mixItems.includes("行程") && mixItems.includes("https://example.com/mix") &&
     JSON.stringify(await opened()) === JSON.stringify(["https://example.com/mix"]) && (await mmFile()).includes(WEB), JSON.stringify(mixItems));
 
+  // fold-all-commands
+  const shown = () => wRoot.evaluate(el => el.querySelectorAll(".mindmap-studio-node").length);
+  const header = page.locator(".workspace-leaf.mod-active .view-actions");
+  const actions = await header.locator(".view-action").evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
+  check("fold-all-commands: the tab's header has Expand all and Collapse all", actions.includes("Expand all") && actions.includes("Collapse all"), JSON.stringify(actions));
+  await wNode("孫 1").click();
+  await header.locator('.view-action[aria-label="Collapse all"]').click();
+  await sleep(500);
+  const sel = await wRoot.evaluate(el => el.querySelector(".mindmap-studio-node.is-selected text")?.textContent);
+  check("fold-all-commands: Collapse all leaves the root and the first level, the selection moves up", (await shown()) === 5 && sel === "Docs: guide", `${await shown()} ${sel}`);
+  await header.locator('.view-action[aria-label="Expand all"]').click();
+  await sleep(500);
+  check("fold-all-commands: Expand all shows every node", (await shown()) === 8, String(await shown()));
+  const cmd = id => page.evaluate(i => window.app.commands.executeCommandById(`mindmap-studio:${i}`), id);
+  const viaCmd = [await cmd("collapse-all"), await shown()];
+  await sleep(300);
+  viaCmd.push(await cmd("expand-all"), await shown());
+  check("fold-all-commands: the commands do the same", JSON.stringify(viaCmd) === JSON.stringify([true, 5, true, 8]), JSON.stringify(viaCmd));
+  check("fold-all-commands: the note does not change", (await readW()) === WEB_TEXT, await readW());
+  // executeCommandById reports true whatever the check says; ask the command itself, as the palette does
+  const offered = () => page.evaluate(() => ["expand-all", "collapse-all"].map(i => window.app.commands.findCommand(`mindmap-studio:${i}`).checkCallback(true)));
+  const onMapTab = await offered();
+  await page.evaluate(async p => { await window.webLeaf.setViewState({ type: "markdown", active: true, state: { file: p } }); }, WEB);
+  await sleep(500);
+  const onText = await offered();
+  check("fold-all-commands: offered for a mindmap, not for a note shown as text", JSON.stringify([onMapTab, onText]) === "[[true,true],[false,false]]", JSON.stringify([onMapTab, onText]));
   await page.evaluate(() => { window.webLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
   await sleep(500);
   }

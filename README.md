@@ -54,6 +54,7 @@ To show the map in the note's own tab instead, run **Mindmap Studio: Show curren
 | Move up / down | `Alt` + `↑` / `↓` |
 | Indent / outdent | `Alt` + `→` / `←` |
 | Fold / unfold | `Space`, or click the dot next to a node |
+| Fold / unfold everything | **Collapse all** / **Expand all** in the tab's header, beside its ⋮ menu (also commands, so they can have hotkeys). Collapse all keeps the first level in view |
 | Undo / redo | `Ctrl/Cmd` + `Z` / `Ctrl/Cmd` + `Shift` + `Z` |
 | Pan / zoom | Drag the background / mouse wheel |
 | Cancel a drag | `Esc` |

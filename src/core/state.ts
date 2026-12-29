@@ -19,6 +19,18 @@ export function carryOver(keys: Set<string>, root: MindNode): Set<MindNode> {
   return out;
 }
 
+/** The nodes Collapse all folds: every node but the root with a child the map shows (fold-all-commands decision 2) */
+export function foldable(root: MindNode, isHidden: (x: MindNode) => boolean): Set<MindNode> {
+  const out = new Set<MindNode>();
+  const walk = (n: MindNode) => {
+    const shown = n.children.filter(c => !isHidden(c));
+    if (n !== root && shown.length) out.add(n);
+    shown.forEach(walk);
+  };
+  walk(root);
+  return out;
+}
+
 /** 節點在樹中的路徑 */
 /**
  * The node the map can show in place of `n`: `n` itself, or the last node on its path from the root before the

@@ -38,7 +38,7 @@ import { RecentMaps } from "../core/recent-maps";
 import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier, type TierStyle } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
-import { carryOver, keyOf, pathOf, shownAncestor } from "../core/state";
+import { carryOver, foldable, keyOf, pathOf, shownAncestor } from "../core/state";
 
 export const VIEW_TYPE = "mindmap-studio-view";
 
@@ -243,6 +243,9 @@ export class MindmapView extends FileView implements HoverParent {
     el.appendChild(this.svg);
     this.layer = new ObjectLayer(el);
     this.selText = el.createDiv({ cls: "mindmap-studio-seltext", attr: { "aria-hidden": "true" } });
+    // In the tab's header, beside its ⋮ menu (fold-all-commands decision 3); added right to left
+    this.addAction("chevrons-down-up", "Collapse all", () => this.collapseAll());
+    this.addAction("chevrons-up-down", "Expand all", () => this.expandAll());
 
     this.registerDomEvent(el, "keydown", e => this.onKey(e));
     this.registerDomEvent(el, "paste", e => this.onPaste(e));
@@ -1171,6 +1174,24 @@ export class MindmapView extends FileView implements HoverParent {
         this.render();
       }));
     menu.showAtMouseEvent(e);
+  }
+
+  /** Unfold every node (fold-all-commands) */
+  expandAll(): void {
+    if (!this.root) return;
+    this.collapsed.clear();
+    this.render();
+    this.saveLayout();
+  }
+
+  /** Fold every node but the root that has children shown; a selection folded away moves to its first-level node (decision 5) */
+  collapseAll(): void {
+    if (!this.root) return;
+    this.collapsed = foldable(this.root, this.isHiddenNow);
+    const path = this.selected && pathOf(this.root, this.selected);
+    if (path && path.length > 1) this.select(this.root.children[path[0]!]!);
+    this.render();
+    this.saveLayout();
   }
 
   private toggleFold(n: MindNode): void {
