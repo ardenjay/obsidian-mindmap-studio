@@ -55,13 +55,21 @@
 .mindmap-studio-node.is-done .mindmap-studio-math { color: var(--mm-muted); }
 .mindmap-studio-node:hover > rect { filter: brightness(0.97); }
 
+/* tag-colours: a node with a tag takes its colour; the edge keeps the theme's */
+.mindmap-studio .mindmap-studio-node.has-tag > rect { stroke: var(--mm-tag); stroke-width: 1.5; fill: color-mix(in srgb, var(--mm-tag) 16%, var(--background-primary)); }
+.mindmap-studio .mindmap-studio-node.has-tag text { fill: var(--text-normal); }
+.mindmap-studio .mindmap-studio-node text tspan.mindmap-studio-tag { fill: var(--mm-tag, var(--mm-link)); font-weight: 600; }
+.mindmap-studio .mindmap-studio-node.is-done.has-tag text { fill: var(--mm-muted); }
+
 /* 狀態只動外框，不改底色 */
-.mindmap-studio-node.is-selected > rect { stroke: var(--mm-select); stroke-width: 2; }
+.mindmap-studio .mindmap-studio-node.is-selected > rect { stroke: var(--mm-select); stroke-width: 2; }
+/* Picked with Shift + click (tag-colours decision 4) */
+.mindmap-studio .mindmap-studio-node.is-picked > rect { stroke: var(--mm-select); stroke-width: 2; stroke-dasharray: 5 3; }
 .mindmap-studio-node.is-dragging { opacity: .55; pointer-events: none; }
-.mindmap-studio-node.is-drop-no > rect { stroke: var(--mm-danger); stroke-width: 2; stroke-dasharray: 4 3; }
+.mindmap-studio .mindmap-studio-node.is-drop-no > rect { stroke: var(--mm-danger); stroke-width: 2; stroke-dasharray: 4 3; }
 
 /* 拖曳預覽（照 GitMind）：目標位置只畫被拖的節點本身，淡色＋橙色框；原位置留橙色小標記 */
-.mindmap-studio-node.is-preview > rect { fill-opacity: .6; stroke: var(--mm-preview); stroke-width: 2; }
+.mindmap-studio .mindmap-studio-node.is-preview > rect { fill-opacity: .6; stroke: var(--mm-preview); stroke-width: 2; }
 .mindmap-studio-node.is-preview text { opacity: .6; }
 .mindmap-studio-node.is-preview .mindmap-studio-fold, .mindmap-studio-node.is-dragging .mindmap-studio-fold { display: none; }
 /* hide-nodes: hidden nodes, drawn only while "Show hidden nodes" is on */

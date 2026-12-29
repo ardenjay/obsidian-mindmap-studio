@@ -30,6 +30,7 @@ Mindmap Studio shows a Markdown file as a mindmap: `#` headings and nested `-` l
 - **Minimal diffs.** Only the edited lines change; list markers, indentation and blank lines elsewhere are preserved.
 - **Stays in sync.** Edits in the editor update the map immediately.
 - **Links in nodes.** `[[wikilinks]]` are clickable and open what the target is: a map file as a mindmap, any other note as text. Back returns to the map.
+- **Colours by tag.** A node with a `#tag` takes that tag's colour, so nodes of one kind stand out wherever they are in the tree. Every tag has a colour by itself; right-click a tagged node → **Colour of #tag…** to choose another, for every map. Shift + click several nodes to tag them at once.
 - **Labels on lines.** Write a short label on the line between two nodes, drawn like connector text in draw.io: no box, the line breaks around the text.
 - **Jump to the section.** Clicking a node (or moving to it with the arrow keys) scrolls the note's open editor to that line and outlines the section in yellow for a moment. A note behind another tab is brought to the front. The map keeps focus, so you can keep navigating.
 - **Callouts.** Add a speech-bubble note that points at a node, for a formula or a side remark that should not be a child node. Drag it wherever you like; it stays there.
@@ -54,6 +55,8 @@ To show the map in the note's own tab instead, run **Mindmap Studio: Show curren
 | Move up / down | `Alt` + `↑` / `↓` |
 | Indent / outdent | `Alt` + `→` / `←` |
 | Fold / unfold | `Space`, or click the dot next to a node |
+| Pick several nodes | `Shift` + click (the node selected before is picked too); a plain click or `Esc` drops them |
+| Tag nodes | Right-click a node, or one of the picked nodes → **Add tag…** writes `#tag` at the end of each line; **Remove #tag** takes it off. One undo brings it back. **Colour of #tag…** picks the tag's colour for every map |
 | Fold / unfold everything | **Collapse all** / **Expand all** in the tab's header, beside its ⋮ menu (also commands, so they can have hotkeys). Collapse all keeps the first level in view |
 | Undo / redo | `Ctrl/Cmd` + `Z` / `Ctrl/Cmd` + `Shift` + `Z` |
 | Pan / zoom | Drag the background / mouse wheel |
@@ -118,6 +121,7 @@ An arrow follows its two ends and goes round what is between them. It is hidden 
 | Theme | Business navy, Obsidian accent, Colorful branches |
 | Font size | Small, Medium, Large |
 | Spacing | Compact, Normal, Loose |
+| Colour nodes by tag | On or off. Below it, set a colour for a tag; a nested tag such as `#topic/sub` uses the colour set for `#topic` |
 
 ## Frontmatter
 

@@ -2,6 +2,8 @@
  * 設定（settings change）：型別、預設值，以及由設定算出字級、間距、自動縮放的純函式。
  * 預設值等於加設定之前的行為，升級後外觀不變（另外「開啟時自動縮放」預設開）。
  */
+import { cleanTag } from "./tags";
+
 export type Direction = "balanced" | "right";
 export type OpenIn = "split" | "tab" | "current";
 export type Theme = "business" | "accent" | "colorful";
@@ -15,28 +17,43 @@ export interface Settings {
   theme: Theme;
   fontSize: FontSize;
   spacing: Spacing;
+  /** Colour nodes by their tags (tag-colours) */
+  tagColours: boolean;
+  /** Colours chosen for tags, by lower-case tag without `#` */
+  tagColourMap: Record<string, string>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   direction: "balanced", openIn: "split", fitOnOpen: true, theme: "business", fontSize: "medium", spacing: "normal",
+  tagColours: true, tagColourMap: {},
 };
 
-const CHOICES: { [K in keyof Settings]: readonly Settings[K][] } = {
+const CHOICES: { [K in Exclude<keyof Settings, "tagColourMap">]: readonly Settings[K][] } = {
   direction: ["balanced", "right"],
   openIn: ["split", "tab", "current"],
   fitOnOpen: [true, false],
   theme: ["business", "accent", "colorful"],
   fontSize: ["small", "medium", "large"],
   spacing: ["compact", "normal", "loose"],
+  tagColours: [true, false],
 };
 
 /** 讀到的資料與預設合併；不認得的值改回預設（舊版或手改的 data.json 不會讓外掛壞掉） */
 export function normalizeSettings(raw: unknown): Settings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const out = { ...DEFAULT_SETTINGS } as Record<string, unknown>;
-  for (const k of Object.keys(CHOICES) as (keyof Settings)[]) {
+  for (const k of Object.keys(CHOICES) as (keyof typeof CHOICES)[]) {
     if ((CHOICES[k] as readonly unknown[]).includes(r[k])) out[k] = r[k];
   }
+  const map: Record<string, string> = {};
+  const given = r.tagColourMap;
+  if (given && typeof given === "object") {
+    for (const [k, v] of Object.entries(given as Record<string, unknown>)) {
+      const tag = cleanTag(k);
+      if (tag && typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)) map[tag.toLowerCase()] = v.toLowerCase();
+    }
+  }
+  out.tagColourMap = map;
   return out as unknown as Settings;
 }
 

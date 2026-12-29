@@ -3,7 +3,8 @@ import { DEFAULT_SETTINGS, fitTransform, gapsFor, normalizeSettings, tiersFor } 
 
 describe("settings 2.1 設定的純函式", () => {
   it("預設值＝目前的行為（另外自動縮放開）", () => {
-    expect(DEFAULT_SETTINGS).toEqual({ direction: "balanced", openIn: "split", fitOnOpen: true, theme: "business", fontSize: "medium", spacing: "normal" });
+    expect(DEFAULT_SETTINGS).toEqual({ direction: "balanced", openIn: "split", fitOnOpen: true, theme: "business", fontSize: "medium", spacing: "normal",
+      tagColours: true, tagColourMap: {} });
   });
 
   it("讀到的設定與預設合併，不合法的值改回預設", () => {

@@ -15,7 +15,7 @@ export default class MindmapStudioPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.prefs = normalizeSettings(await this.loadData());
-    this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs, this.recentMaps));
+    this.registerView(VIEW_TYPE, leaf => new MindmapView(leaf, () => this.prefs, this.recentMaps, patch => this.updateSettings(patch)));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.recentMaps.rename(oldPath, file.path)));
     this.registerEvent(this.app.vault.on("delete", file => this.recentMaps.forget(file.path)));
     // Files marked as maps open as maps (standalone-map-files)

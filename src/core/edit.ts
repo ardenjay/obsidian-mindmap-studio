@@ -11,6 +11,7 @@ import type { Side } from "./layout";
 import type { ImagePlace } from "./images";
 import { lift, putBack } from "./object-block";
 import { withoutOrphans } from "./objects";
+import { addTag, removeTag } from "./tags";
 
 /** 從根往下的子節點索引序列；[] 是根 */
 export type Path = number[];
@@ -31,6 +32,8 @@ export type EditOp =
   | { type: "setImage"; path: Path; expect: string; embed: string | null; place?: ImagePlace }
   /** Link (the raw `📝` link) or, with null, unlink the node's separate note (node-notes) */
   | { type: "setNote"; path: Path; expect: string; note: string | null }
+  /** Add a tag to, or remove it from, this node and the `also` nodes, in one edit (tag-colours decision 5) */
+  | { type: "setTag"; path: Path; expect: string; also: { path: Path; expect: string }[]; tag: string; add: boolean }
   | { type: "moveUp" | "moveDown" | "indent" | "outdent"; path: Path; expect: string;
       /** Hidden nodes are not on the map: move past them, relative to the nearest shown sibling (fix-hidden-node-keys) */
       skipHidden?: boolean }
@@ -83,6 +86,13 @@ export function sidesAfterEdit(before: string, op: EditOp, r: Extract<EditResult
   if (op.type === "rename" && op.path.length === 1 && has(op.expect)) {
     const to = clean(op.text);
     next = map(xs => xs.map(x => (x === op.expect ? to : x)));
+  } else if (op.type === "setTag") {
+    // A first-level node keeps its pinned side under its new text
+    const renamed = new Map<string, string>();
+    for (const t of [{ path: op.path, expect: op.expect }, ...op.also]) {
+      if (t.path.length === 1 && has(t.expect)) renamed.set(t.expect, op.add ? addTag(t.expect, op.tag) : removeTag(t.expect, op.tag));
+    }
+    if (renamed.size) next = map(xs => xs.map(x => renamed.get(x) ?? x));
   } else if (op.type === "delete" && op.path.length === 1 && has(op.expect)) {
     next = map(xs => xs.filter(x => x !== op.expect));
   } else if (op.type === "drop") {
@@ -130,6 +140,7 @@ function editTree(text: string, op: Exclude<EditOp, { type: "noop" }>): EditResu
 
   switch (op.type) {
     case "rename":     return rename(note, target, op.path, op.text);
+    case "setTag":     return setTag(note, op);
     case "addChild":   return addChild(note, target, op.path, clean(op.text));
     case "addSibling": return addSibling(note, op.path, clean(op.text));
     case "delete":     return remove(note, target, op.path);
@@ -181,6 +192,22 @@ function rename(note: ParsedNote, n: MindNode, path: Path, newText: string): Edi
   const gap = t && n.suffix && !/^\s/.test(n.suffix) ? " " : "";
   lines[n.line] = prefix + t + gap + n.suffix + eolOf(raw);
   return { ok: true, text: lines.join(""), focus: path };
+}
+
+/** Change the text of every target, keeping each line's prefix and comments (tag-colours decision 5) */
+function setTag(note: ParsedNote, op: Extract<EditOp, { type: "setTag" }>): EditResult {
+  const lines = note.lines.slice();
+  for (const t of [{ path: op.path, expect: op.expect }, ...op.also]) {
+    const n = nodeAt(note.root, t.path);
+    if (!n || n.kind === "root") return fail(n ? "invalid" : "stale");
+    if (n.text !== t.expect) return fail("stale");
+    const text = op.add ? addTag(n.text, op.tag) : removeTag(n.text, op.tag);
+    if (text === n.text) continue;
+    const prefix = text && !/\s$/.test(n.prefix) ? n.prefix + " " : n.prefix;
+    const gap = text && n.suffix && !/^\s/.test(n.suffix) ? " " : "";
+    lines[n.line] = prefix + text + gap + n.suffix + eolOf(lines[n.line]!);
+  }
+  return { ok: true, text: lines.join(""), focus: op.path };
 }
 
 /** Rewrite only the node line's tail: drop any edge comment, then append the new one (edge-labels decision 3) */

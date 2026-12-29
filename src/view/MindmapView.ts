@@ -39,6 +39,9 @@ import { previewDrop, withPlaceholder } from "../core/preview";
 import { DEFAULT_SETTINGS, fitTransform, fontScale, gapsFor, tiersFor, type Settings, type Tier, type TierStyle } from "../core/appearance";
 import { readSides, type Sides } from "../core/sides";
 import { carryOver, foldable, keyOf, pathOf, shownAncestor } from "../core/state";
+import { addTag, findTags, removeTag, tagColour } from "../core/tags";
+import { TagModal } from "./TagModal";
+import { ColourModal } from "./ColourModal";
 
 export const VIEW_TYPE = "mindmap-studio-view";
 
@@ -88,6 +91,10 @@ export class MindmapView extends FileView implements HoverParent {
   /** The pane beside the map that node notes open in, while it is still open (node-notes decision 6) */
   private noteLeaf: WorkspaceLeaf | null = null;
   private collapsed = new Set<MindNode>();
+  /** Nodes picked with Shift + click, to tag together (tag-colours decision 4) */
+  private picked = new Set<MindNode>();
+  /** New texts of nodes a tag edit is changing, so their folds and picks carry over the reload */
+  private retext = new Map<MindNode, string>();
   private selected: MindNode | null = null;
   /** Free images and videos, only on map files (free-media decision 1) */
   private isMap = false;
@@ -130,7 +137,9 @@ export class MindmapView extends FileView implements HoverParent {
    * @param memory the plugin's last map state per note, shared by all views (remember-map-per-note decision 2)
    */
   constructor(leaf: WorkspaceLeaf, private readonly getSettings: () => Settings = () => DEFAULT_SETTINGS,
-              private readonly memory: RecentMaps = new RecentMaps()) {
+              private readonly memory: RecentMaps = new RecentMaps(),
+              /** Saves settings and redraws every open map; a tag colour chosen on the map goes here (tag-colours decision 6) */
+              private readonly saveSettings: (patch: Partial<Settings>) => Promise<void> = async () => {}) {
     super(leaf);
     // Navigable: following a link in the same tab is recorded in the tab's Back/Forward history
     this.navigation = true;
@@ -200,6 +209,7 @@ export class MindmapView extends FileView implements HoverParent {
   async onLoadFile(_file: TFile): Promise<void> {
     this.history.clear();
     this.collapsed.clear();
+    this.picked.clear();
     this.selected = null;
     this.centered = false;
     this.root = null;
@@ -303,6 +313,8 @@ export class MindmapView extends FileView implements HoverParent {
     const old = this.root;
     const foldKeys = old ? this.keysOf(this.collapsed) : new Set<string>();
     const selKeys = old && this.selected ? this.keysOf(new Set([this.selected])) : new Set<string>();
+    const pickKeys = old ? this.keysOf(this.picked) : new Set<string>();
+    this.retext.clear();
     this.root = parse(text, this.file.basename).root;
     this.footnotes = footnoteDefs(text);
     this.isMap = isMapText(text);
@@ -314,6 +326,7 @@ export class MindmapView extends FileView implements HoverParent {
     if (!this.objects.some(o => o.id === this.selectedObject)) this.selectedObject = null;
     if (!this.arrows.some(a => a.id === this.selectedArrow)) this.selectedArrow = null;
     this.collapsed = carryOver(foldKeys, this.root);
+    this.picked = carryOver(pickKeys, this.root);
     this.selected = [...carryOver(selKeys, this.root)][0] ?? null;
     // A node hidden meanwhile (e.g. from the editor) cannot stay selected: keys would act on it unseen
     if (this.selected) this.selected = shownAncestor(this.root, this.selected, this.isHiddenNow);
@@ -326,7 +339,8 @@ export class MindmapView extends FileView implements HoverParent {
     const out = new Set<string>();
     for (const n of nodes) {
       const p = this.root && pathOf(this.root, n);
-      if (p) out.add(keyOf(p, n));
+      const text = this.retext.get(n);
+      if (p) out.add(keyOf(p, text === undefined ? n : { ...n, text }));
     }
     return out;
   }
@@ -406,8 +420,28 @@ export class MindmapView extends FileView implements HoverParent {
   }
 
   /** Add a label run to a <text>: plain, a link tspan, or a superscript footnote reference with its text on hover */
+  /** The first tag of a node that tag colours apply to, or null */
+  private tagOf(n: MindNode): string | null {
+    if (!this.settings.tagColours || n.kind === "root" || n === this.placeholder) return null;
+    return findTags(n.text)[0]?.tag ?? null;
+  }
+
   private appendRun(text: SVGTextElement, seg: { text: string; link?: number; footnote?: string }, links: Link[]): void {
-    if (seg.link === undefined && seg.footnote === undefined) { text.appendChild(document.createTextNode(seg.text)); return; }
+    if (seg.link === undefined && seg.footnote === undefined) {
+      // Tags in the plain text take the node's tag colour
+      const tags = this.settings.tagColours ? findTags(seg.text) : [];
+      let last = 0;
+      for (const s of tags) {
+        if (s.index > last) text.appendChild(document.createTextNode(seg.text.slice(last, s.index)));
+        const span = document.createElementNS(SVG_NS, "tspan");
+        span.addClass("mindmap-studio-tag");
+        span.textContent = s.raw;
+        text.appendChild(span);
+        last = s.index + s.raw.length;
+      }
+      if (last < seg.text.length || !tags.length) text.appendChild(document.createTextNode(seg.text.slice(last)));
+      return;
+    }
     const span = document.createElementNS(SVG_NS, "tspan");
     span.textContent = seg.text;
     if (seg.link !== undefined) {
@@ -802,6 +836,10 @@ export class MindmapView extends FileView implements HoverParent {
     if (this.branch.has(n)) g.addClass(`mm-branch-${this.branch.get(n)}`);
     if (n.task === "done") g.addClass("is-done");
     if (n === this.selected) g.addClass("is-selected");
+    if (this.picked.has(n)) g.addClass("is-picked");
+    // Coloured by its first tag (tag-colours decision 3)
+    const tag = this.tagOf(n);
+    if (tag) { g.addClass("has-tag"); g.setCssProps({ "--mm-tag": tagColour(tag, this.settings.tagColourMap) }); }
     g.setAttribute("transform", `translate(${b.x},${b.y})`);
     (g as unknown as { _node: MindNode })._node = n;
 
@@ -820,7 +858,7 @@ export class MindmapView extends FileView implements HoverParent {
     const pieces = this.labelPieces(n, t.size);
     if (pieces) {
       g.append(rect, ...this.drawPieces(pieces, links, t.padX, cy, t));
-    } else if (!links.length && !findFootnotes(n.text).length) text.textContent = this.label(n);
+    } else if (!links.length && !findFootnotes(n.text).length && !tag) text.textContent = this.label(n);
     else {
       const box = taskPrefix(n.task);
       if (box) text.appendChild(document.createTextNode(box));
@@ -1127,6 +1165,22 @@ export class MindmapView extends FileView implements HoverParent {
         } else {
           menu.addItem(i => i.setTitle("Add note").setIcon("file-plus").onClick(() => void this.addNote(n)));
         }
+        // Tags (tag-colours decision 5): on all picked nodes when this is one of them
+        const targets = this.picked.has(n) ? [...this.picked] : [n];
+        const many = targets.length > 1 ? ` (${targets.length} nodes)` : "";
+        menu.addItem(i => i.setTitle(`Add tag…${many}`).setIcon("tag")
+          .onClick(() => new TagModal(this.app, targets.length, tag => void this.setTag(targets, tag, true)).open()));
+        const held = new Map<string, string>();
+        for (const x of targets) for (const s of findTags(x.text)) if (!held.has(s.tag.toLowerCase())) held.set(s.tag.toLowerCase(), s.tag);
+        for (const tag of held.values()) {
+          menu.addItem(i => i.setTitle(`Remove #${tag}${many}`).setIcon("tag")
+            .onClick(() => void this.setTag(targets, tag, false)));
+        }
+        for (const tag of held.values()) {
+          const own = !Object.prototype.hasOwnProperty.call(this.settings.tagColourMap, tag.toLowerCase());
+          menu.addItem(i => i.setTitle(`Colour of #${tag}…`).setIcon("palette")
+            .onClick(() => new ColourModal(this.app, tag, tagColour(tag, this.settings.tagColourMap), own, c => void this.setTagColour(tag, c)).open()));
+        }
         // Callouts (callouts decision 6)
         menu.addItem(i => i.setTitle(n.callout ? "Edit callout" : "Add callout").setIcon("message-square")
           .onClick(() => this.startCalloutEdit(n)));
@@ -1174,6 +1228,31 @@ export class MindmapView extends FileView implements HoverParent {
         this.render();
       }));
     menu.showAtMouseEvent(e);
+  }
+
+  /** Set a tag's colour for every map, or with null go back to its own (tag-colours decision 6) */
+  async setTagColour(tag: string, colour: string | null): Promise<void> {
+    const key = tag.toLowerCase();
+    const { [key]: _old, ...rest } = this.getSettings().tagColourMap;
+    await this.saveSettings({ tagColourMap: colour ? { ...rest, [key]: colour.toLowerCase() } : rest });
+  }
+
+  /** Show which nodes are picked, without redrawing */
+  private markPicked(): void {
+    for (const el of Array.from(this.stage.querySelectorAll(".mindmap-studio-node"))) {
+      el.toggleClass("is-picked", this.picked.has((el as unknown as { _node: MindNode })._node));
+    }
+  }
+
+  /** Add a tag to, or take it out of, the nodes in one edit; their folds and picks stay (tag-colours decision 5) */
+  private async setTag(nodes: MindNode[], tag: string, add: boolean): Promise<void> {
+    if (!this.root) return;
+    const targets = nodes.flatMap(n => { const path = pathOf(this.root!, n); return path && n.kind !== "root" ? [{ n, path, expect: n.text }] : []; });
+    if (!targets.length) return;
+    for (const t of targets) this.retext.set(t.n, add ? addTag(t.n.text, tag) : removeTag(t.n.text, tag));
+    const [first, ...also] = targets;
+    const ok = await this.apply({ type: "setTag", path: first!.path, expect: first!.expect, tag, add, also: also.map(t => ({ path: t.path, expect: t.expect })) });
+    if (!ok) this.retext.clear();
   }
 
   /** Unfold every node (fold-all-commands) */
@@ -1903,6 +1982,13 @@ export class MindmapView extends FileView implements HoverParent {
 
   private onKey(e: KeyboardEvent): void {
     if (this.input || !this.root || this.layer?.inPlayer(e.target)) return;
+    if (e.key === "Escape" && this.picked.size && !(this.attaching || this.arrowFrom)) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.picked.clear();
+      this.markPicked();
+      return;
+    }
     if (e.key === "Escape" && (this.attaching || this.arrowFrom || this.selectedObject || this.selectedArrow)) {
       e.preventDefault();
       e.stopPropagation();
@@ -2095,6 +2181,15 @@ export class MindmapView extends FileView implements HoverParent {
         if (edgeHit && e.detail >= 2) { this.select(edgeHit); this.startEdgeEdit(edgeHit); return; }
         const links = hit ? findLinks(hit.text) : [];
         if (links.length && (ev.ctrlKey || ev.metaKey)) { this.select(hit); this.openLinks(links, ev, ev.shiftKey); return; }
+        // Shift + click picks a node, or takes it out; a plain click drops the picks (tag-colours decision 4)
+        if (ev.shiftKey && !(ev.ctrlKey || ev.metaKey) && hit && hit.kind !== "root") {
+          if (this.picked.has(hit)) this.picked.delete(hit); else this.picked.add(hit);
+          if (this.selected && this.selected !== hit && !this.picked.has(this.selected) && this.picked.size === 1 && this.selected.kind !== "root") this.picked.add(this.selected);
+          this.select(hit);
+          this.markPicked();
+          return;
+        }
+        if (this.picked.size) { this.picked.clear(); this.markPicked(); }
         this.select(hit);
         if (e.detail < 2) void this.followInEditors(hit);
         // 雙擊（第二下的 mousedown，detail = 2）進入改字；自己判斷，不靠 dblclick 事件

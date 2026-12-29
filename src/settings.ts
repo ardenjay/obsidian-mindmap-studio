@@ -3,6 +3,7 @@
  */
 import { App, PluginSettingTab, Setting } from "obsidian";
 import type { Settings } from "./core/appearance";
+import { cleanTag, tagColour } from "./core/tags";
 import { versionText } from "./core/version";
 
 /** Short git commit the bundle was built from; injected by esbuild.config.mjs */
@@ -48,6 +49,28 @@ export class MindmapSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Spacing")
       .addDropdown(d => d.addOptions({ compact: "Compact", normal: "Normal", loose: "Loose" }).setValue(s.spacing)
         .onChange(v => set({ spacing: v as Settings["spacing"] })));
+
+    // Tag colours (tag-colours decision 2): every tag has one; these override it
+    new Setting(containerEl).setName("Tags").setHeading();
+    new Setting(containerEl).setName("Colour nodes by tag")
+      .setDesc("A node with a #tag gets that tag's colour. Each tag has its own colour; set one below to choose it. A nested tag such as #topic/sub uses the colour set for #topic.")
+      .addToggle(t => t.setValue(s.tagColours).onChange(v => set({ tagColours: v })));
+    const setMap = async (map: Record<string, string>) => { await this.host.updateSettings({ tagColourMap: map }); this.display(); };
+    for (const [tag, colour] of Object.entries(s.tagColourMap).sort(([a], [b]) => a.localeCompare(b))) {
+      new Setting(containerEl).setName(`#${tag}`)
+        .addColorPicker(c => c.setValue(colour).onChange(v => set({ tagColourMap: { ...this.host.prefs.tagColourMap, [tag]: v } })))
+        .addExtraButton(b => b.setIcon("x").setTooltip("Use its own colour again").onClick(() => {
+          const { [tag]: _gone, ...rest } = this.host.prefs.tagColourMap;
+          void setMap(rest);
+        }));
+    }
+    let typed = "";
+    new Setting(containerEl).setName("Set a tag's colour")
+      .addText(t => t.setPlaceholder("#tag").onChange(v => { typed = v; }))
+      .addButton(b => b.setButtonText("Add").onClick(() => {
+        const tag = typeof typed === "string" ? cleanTag(typed)?.toLowerCase() : undefined;
+        if (tag) void setMap({ ...this.host.prefs.tagColourMap, [tag]: tagColour(tag, this.host.prefs.tagColourMap) });
+      }));
 
     // Reference info goes last (settings-version-last)
     new Setting(containerEl).setName("Version").setDesc(versionText(this.host.manifest.version, BUILD_COMMIT));

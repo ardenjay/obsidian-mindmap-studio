@@ -25,7 +25,7 @@ describe("settings-version-last 1.1 Version is the last line", () => {
   it("display() ends with Version, shown once", async () => {
     const { MindmapSettingTab } = await import("../src/settings");
     const host = {
-      prefs: { direction: "balanced", openIn: "split", fitOnOpen: true, theme: "business", fontSize: "medium", spacing: "normal" },
+      prefs: { direction: "balanced", openIn: "split", fitOnOpen: true, theme: "business", fontSize: "medium", spacing: "normal", tagColours: true, tagColourMap: {} },
       updateSettings: async () => {}, manifest: { version: "0.3.0" },
     };
     new MindmapSettingTab({} as never, host as never).display();

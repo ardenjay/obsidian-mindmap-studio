@@ -1901,6 +1901,93 @@ try {
   await sleep(500);
   }
 
+  // ── tag-colours: a map of its own tab ──
+  {
+  const TG = "標籤.md";
+  const TG_TEXT = "- 甲 #idea\n  - 甲一\n- 乙\n  - 乙一 #idea\n  - 乙二 #topic/sub\n- 丙 issue #12\n- 丁 `#x`\n";
+  const readT = () => page.evaluate(x => window.app.vault.adapter.read(x), TG);
+  const plugin = () => "window.app.plugins.plugins['mindmap-studio']";
+  await page.evaluate(async ([p, text]) => {
+    const ws = window.app.workspace;
+    const f = await window.app.vault.create(p, text);
+    window.tagLeaf = ws.getLeaf("tab");
+    await window.tagLeaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: f.path } });
+    ws.setActiveLeaf(window.tagLeaf, { focus: true });
+  }, [TG, TG_TEXT]);
+  await sleep(1200);
+  const tRoot = page.locator(".workspace-leaf.mod-active .mindmap-studio");
+  const tNode = text => tRoot.locator(".mindmap-studio-node", { has: page.locator("text", { hasText: new RegExp(`^${text}$`) }) });
+  const colours = () => tRoot.evaluate(el => Object.fromEntries([...el.querySelectorAll(".mindmap-studio-node")].map(g => [
+    g.querySelector("text").textContent, g.classList.contains("has-tag") ? getComputedStyle(g.querySelector("rect")).stroke : null])));
+  let c = await colours();
+  check("tag-colours: the same tag gives the same colour in different branches", c["甲 #idea"] && c["甲 #idea"] === c["乙一 #idea"] && c["乙二 #topic/sub"] && c["乙二 #topic/sub"] !== c["甲 #idea"], JSON.stringify(c));
+  check("tag-colours: untagged nodes, numbers and code are not coloured", c["甲一"] === null && c["丙 issue #12"] === null && c["丁 #x"] === null, JSON.stringify(c));
+  const tagSpan = await tNode("甲 #idea").evaluate(g => { const s = g.querySelector("tspan.mindmap-studio-tag"); return s && `${s.textContent} ${getComputedStyle(s).fill}`; });
+  check("tag-colours: the tag text has the tag's colour", tagSpan === `#idea ${c["甲 #idea"]}`, `${tagSpan} ${c["甲 #idea"]}`);
+  await page.evaluate(async p => { await eval(p).updateSettings({ tagColourMap: { topic: "#ff0000" } }); }, plugin());
+  await sleep(400);
+  c = await colours();
+  check("tag-colours: a colour set for #topic colours #topic/sub", c["乙二 #topic/sub"] === "rgb(255, 0, 0)", JSON.stringify(c));
+  await page.evaluate(async p => { await eval(p).updateSettings({ tagColours: false }); }, plugin());
+  await sleep(400);
+  c = await colours();
+  check("tag-colours: switched off, nothing is coloured", Object.values(c).every(x => x === null), JSON.stringify(c));
+  await page.evaluate(async p => { await eval(p).updateSettings({ tagColours: true, tagColourMap: {} }); }, plugin());
+  await sleep(400);
+
+  // Colour from the node menu (decision 6)
+  const ownIdea = (await colours())["甲 #idea"];
+  await tNode("甲 #idea").click({ button: "right" });
+  await page.locator(".menu .menu-item", { hasText: "Colour of #idea…" }).click();
+  await sleep(300);
+  await page.locator(".modal input[type=color]").fill("#00aa00");
+  await page.locator(".modal button", { hasText: "Save" }).click();
+  await sleep(500);
+  // The node right-clicked is selected, and its selection outline covers the border: read the tag colour itself
+  const tagVar = () => tRoot.evaluate(el => [...el.querySelectorAll(".mindmap-studio-node.has-tag")].map(g => `${g.querySelector("text").textContent}=${g.style.getPropertyValue("--mm-tag")}`).sort().join());
+  const savedMap = await page.evaluate(p => JSON.stringify(eval(p).prefs.tagColourMap), plugin());
+  const vars = await tagVar();
+  check("tag-colours: Colour of #tag… in the menu colours every #idea node", vars.includes("甲 #idea=#00aa00") && vars.includes("乙一 #idea=#00aa00") && savedMap === '{"idea":"#00aa00"}', `${vars} ${savedMap}`);
+  await tNode("乙一 #idea").click({ button: "right" });
+  await page.locator(".menu .menu-item", { hasText: "Colour of #idea…" }).click();
+  await sleep(300);
+  await page.locator(".modal button", { hasText: "Use its own colour" }).click();
+  await sleep(500);
+  check("tag-colours: Use its own colour brings the first colour back", (await colours())["甲 #idea"] === ownIdea, String(ownIdea));
+
+  // Picking and tagging
+  await tNode("甲一").click();
+  await tNode("丙 issue #12").click({ modifiers: ["Shift"] });
+  await tNode("乙").click({ modifiers: ["Shift"] });
+  const picked = () => tRoot.evaluate(el => [...el.querySelectorAll(".mindmap-studio-node.is-picked")].map(g => g.querySelector("text").textContent).sort());
+  check("tag-colours: Shift + click picks nodes, with the one selected before", JSON.stringify(await picked()) === JSON.stringify(["丙 issue #12", "乙", "甲一"].sort()), JSON.stringify(await picked()));
+  await tNode("乙").click({ button: "right" });
+  const items = await page.locator(".menu .menu-item-title").allTextContents();
+  await page.locator(".menu .menu-item", { hasText: "Add tag… (3 nodes)" }).click();
+  await sleep(300);
+  await page.locator(".modal input[type=text]").fill("想法");
+  await page.keyboard.press("Enter");
+  await sleep(800);
+  check("tag-colours: Add tag… writes the tag on every picked node", (await readT()) === TG_TEXT.replace("  - 甲一\n", "  - 甲一 #想法\n").replace("- 乙\n", "- 乙 #想法\n").replace("- 丙 issue #12\n", "- 丙 issue #12 #想法\n"),
+    `${items.join()} | ${await readT()}`);
+  c = await colours();
+  check("tag-colours: the newly tagged nodes share a colour", c["甲一 #想法"] && c["甲一 #想法"] === c["乙 #想法"] && c["乙 #想法"] === c["丙 issue #12 #想法"], JSON.stringify(c));
+  check("tag-colours: the picks stay after the edit", (await picked()).length === 3, JSON.stringify(await picked()));
+  await tNode("乙 #想法").click({ button: "right" });
+  const removeItems = await page.locator(".menu .menu-item-title").allTextContents();
+  await page.locator(".menu .menu-item", { hasText: "Remove #想法 (3 nodes)" }).click();
+  await sleep(800);
+  check("tag-colours: Remove tag takes it off every picked node", (await readT()) === TG_TEXT, `${removeItems.join()} | ${await readT()}`);
+  await page.keyboard.press("ControlOrMeta+z");
+  await sleep(800);
+  const undone = await readT();
+  await page.keyboard.press("Escape");
+  await sleep(200);
+  check("tag-colours: one undo brings all three back, and Esc drops the picks", undone.split("#想法").length === 4 && (await picked()).length === 0, undone);
+  await page.evaluate(() => { window.tagLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
+  await sleep(500);
+  }
+
   // non-Markdown target: opened with Obsidian's own viewer (last, it replaces the map)
   await node("地圖.pdf").click({ modifiers: ["ControlOrMeta"] });
   await sleep(1200);
