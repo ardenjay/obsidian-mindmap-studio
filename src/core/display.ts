@@ -4,6 +4,7 @@
  */
 export function displayText(text: string): string {
   return text
+    .replace(/<(https?:\/\/[^\s>]+)>/g, "$1")                 // <https://…> shows the address (node-web-links)
     .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, (_, _t: string, alias: string) => alias)
     .replace(/!?\[\[([^\]]+)\]\]/g, (_, t: string) => t.replace(/#/g, " > "))
     .replace(/\[([^\]]+)\]\([^)]*\)/g, (_, label: string) => label)

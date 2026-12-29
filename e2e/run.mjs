@@ -1827,6 +1827,54 @@ try {
   await sleep(500);
   }
 
+  // ── node-web-links: a map of its own tab ──
+  {
+  const WEB = "網址.md";
+  const WEB_TEXT = "- Docs: [guide](https://example.com/guide)\n  - 子 1\n    - 孫 1\n- See https://example.com/a_b_c.\n  - 子 2\n" +
+    "- [[行程]] 和 https://example.com/mix\n- `curl https://example.com/code`\n";
+  const readW = () => page.evaluate(x => window.app.vault.adapter.read(x), WEB);
+  await page.evaluate(async ([p, text]) => {
+    const ws = window.app.workspace;
+    const f = await window.app.vault.create(p, text);
+    window.opened = [];
+    window.open = u => { window.opened.push(u); return null; };
+    window.webLeaf = ws.getLeaf("tab");
+    await window.webLeaf.setViewState({ type: "mindmap-studio-view", active: true, state: { file: f.path } });
+    ws.setActiveLeaf(window.webLeaf, { focus: true });
+  }, [WEB, WEB_TEXT]);
+  await sleep(1200);
+  const wRoot = page.locator(".workspace-leaf.mod-active .mindmap-studio");
+  const wNode = text => wRoot.locator(".mindmap-studio-node", { has: page.locator("text", { hasText: new RegExp(`^${text.replace(/[.?]/g, "\\$&")}$`) }) });
+  const opened = () => page.evaluate(() => window.opened.splice(0));
+  const look = await wRoot.evaluate(el => [...el.querySelectorAll(".mindmap-studio-node")].map(g => ({
+    label: g.querySelector("text").textContent,
+    links: [...g.querySelectorAll("tspan.mindmap-studio-link")].map(s => s.textContent + (s.classList.contains("is-unresolved") ? "?" : "")),
+    badge: g.querySelectorAll(".mindmap-studio-link-badge").length,
+  })));
+  const by = l => look.find(x => x.label === l);
+  check("node-web-links: a Markdown link shows its label, underlined, with ↗",
+    JSON.stringify(by("Docs: guide")) === JSON.stringify({ label: "Docs: guide", links: ["guide"], badge: 1 }), JSON.stringify(look));
+  check("node-web-links: a bare address keeps its underscores and leaves the full stop",
+    JSON.stringify(by("See https://example.com/a_b_c.")?.links) === JSON.stringify(["https://example.com/a_b_c"]), JSON.stringify(look));
+  check("node-web-links: an address in code is not a link", by("curl https://example.com/code")?.badge === 0 && by("curl https://example.com/code")?.links.length === 0, JSON.stringify(look));
+  await wNode("Docs: guide").locator(".mindmap-studio-link-badge").click();
+  await sleep(300);
+  check("node-web-links: clicking ↗ opens the address in the browser", JSON.stringify(await opened()) === JSON.stringify(["https://example.com/guide"]));
+  await wNode("See https://example.com/a_b_c.").click({ modifiers: ["ControlOrMeta"] });
+  await sleep(300);
+  check("node-web-links: Ctrl/Cmd+click opens it too", JSON.stringify(await opened()) === JSON.stringify(["https://example.com/a_b_c"]));
+  await wNode("行程 和 https://example.com/mix").locator(".mindmap-studio-link-badge").click();
+  await sleep(400);
+  const mixItems = await page.locator(".menu .menu-item-title").allTextContents();
+  await page.locator(".menu .menu-item", { hasText: "https://example.com/mix" }).click();
+  await sleep(400);
+  check("node-web-links: a note link and an address share the menu", mixItems.includes("行程") && mixItems.includes("https://example.com/mix") &&
+    JSON.stringify(await opened()) === JSON.stringify(["https://example.com/mix"]) && (await mmFile()).includes(WEB), JSON.stringify(mixItems));
+
+  await page.evaluate(() => { window.webLeaf.detach(); window.app.workspace.setActiveLeaf(window.mapMain, { focus: true }); });
+  await sleep(500);
+  }
+
   // non-Markdown target: opened with Obsidian's own viewer (last, it replaces the map)
   await node("地圖.pdf").click({ modifiers: ["ControlOrMeta"] });
   await sleep(1200);

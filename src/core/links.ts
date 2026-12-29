@@ -1,5 +1,5 @@
 /**
- * Wikilinks inside node text (note-links). Pure functions, no Obsidian API:
+ * Wikilinks (note-links) and web addresses (node-web-links) inside node text. Pure functions, no Obsidian API:
  * the view resolves linkpaths with metadataCache and draws the segments.
  */
 import { displayText } from "./display";
@@ -16,6 +16,8 @@ export interface Link {
   /** What the node shows for this link */
   display: string;
   embed: boolean;
+  /** A web address (node-web-links); such a link has no linkpath */
+  url?: string;
 }
 
 /** A label part: plain text, link number `link`, a formula `math` (its raw `$…$` in text), or a footnote reference (its label in text) */
@@ -29,6 +31,56 @@ const LINK_MARK = 0xe000, MATH_MARK = 0xe800, FOOTNOTE_MARK = 0xec00;
 const WIKILINK = /(!?)\[\[([^\]]+)\]\]/g;
 
 function scan(text: string): Match[] {
+  const notes = noteLinks(text);
+  return [...notes, ...webLinks(text, notes)].sort((a, b) => a.index - b.index);
+}
+
+const MD_LINK = /(!?)\[([^\]]+)\]\((<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\)/g;
+const AUTOLINK = /<(https?:\/\/[^\s>]+)>/g;
+const BARE = /https?:\/\/[^\s<>]+/g;
+const CODE = /(`+)[\s\S]*?\1/g;
+const isWeb = (u: string) => /^https?:\/\/[^\s/]/.test(u);
+
+/** A bare address without the sentence round it: trailing punctuation and an unmatched ")" (node-web-links decision 2) */
+function trimBare(u: string): string {
+  for (;;) {
+    const last = u[u.length - 1]!;
+    if (".,;:!?*_~'\"".includes(last)) u = u.slice(0, -1);
+    else if (last === ")" && u.split("(").length < u.split(")").length) u = u.slice(0, -1);
+    else return u;
+  }
+}
+
+/** Markdown links, `<…>` and bare addresses to web pages, outside wikilinks, code and formulas (node-web-links decision 2) */
+function webLinks(text: string, notes: Match[]): Match[] {
+  const taken: [number, number][] = [
+    ...notes.map(m => [m.index, m.index + m.raw.length] as [number, number]),
+    ...[...text.matchAll(CODE)].map(m => [m.index!, m.index! + m[0].length] as [number, number]),
+    ...findMath(text).map(m => [m.index, m.index + m.raw.length] as [number, number]),
+  ];
+  const free = (i: number, raw: string) => !taken.some(([a, b]) => i < b && i + raw.length > a);
+  const out: Match[] = [];
+  const add = (raw: string, index: number, url: string, display: string) =>
+    out.push({ raw, index, link: { linkpath: "", subpath: "", alias: null, display, embed: false, url } });
+  for (const m of text.matchAll(MD_LINK)) {
+    if (!free(m.index!, m[0])) continue;
+    taken.push([m.index!, m.index! + m[0].length]);
+    const url = m[3]!.replace(/^<|>$/g, "");
+    if (!m[1] && isWeb(url)) add(m[0], m.index!, url, displayText(m[2]!));
+  }
+  for (const m of text.matchAll(AUTOLINK)) {
+    if (!free(m.index!, m[0])) continue;
+    taken.push([m.index!, m.index! + m[0].length]);
+    add(m[0], m.index!, m[1]!, m[1]!);
+  }
+  for (const m of text.matchAll(BARE)) {
+    const url = trimBare(m[0]);
+    if (isWeb(url) && free(m.index!, url)) add(url, m.index!, url, url);
+  }
+  return out;
+}
+
+function noteLinks(text: string): Match[] {
   const out: Match[] = [];
   for (const m of text.matchAll(WIKILINK)) {
     const inner = m[2]!;
@@ -82,7 +134,8 @@ export function labelSegments(text: string): Segment[] {
     const code = ch.charCodeAt(0);
     if (code >= LINK_MARK && code - LINK_MARK < links.length) {
       flush();
-      out.push({ text: displayText(links[code - LINK_MARK]!.raw), link: code - LINK_MARK });
+      const l = links[code - LINK_MARK]!;
+      out.push({ text: l.link.url ? l.link.display : displayText(l.raw), link: code - LINK_MARK });
     } else if (code >= MATH_MARK && code - MATH_MARK < maths.length) {
       flush();
       const m = maths[code - MATH_MARK]!;

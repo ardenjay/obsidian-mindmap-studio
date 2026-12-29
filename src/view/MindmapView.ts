@@ -365,7 +365,8 @@ export class MindmapView extends FileView implements HoverParent {
     const badge = (findLinks(n.text).length ? this.badgeWidth(t.size) : 0) + (n.note ? this.badgeWidth(t.size) : 0);
     const pieces = this.labelPieces(n, t.size);
     if (!pieces) {
-      const textW = findFootnotes(n.text).length
+      // Web addresses keep their `_` and `*`, which displayText would strip (node-web-links decision 3)
+      const textW = findFootnotes(n.text).length || findLinks(n.text).length
         ? labelSegments(n.text).reduce((sum, seg) => sum + this.runWidth(seg, font), this.textWidth(taskPrefix(n.task), font))
         : this.textWidth(this.label(n), font);
       return { w: Math.ceil(textW) + badge + t.padX * 2, h: t.h };
@@ -408,7 +409,7 @@ export class MindmapView extends FileView implements HoverParent {
     span.textContent = seg.text;
     if (seg.link !== undefined) {
       span.addClass("mindmap-studio-link");
-      if (!this.resolve(links[seg.link]!)) span.addClass("is-unresolved");
+      if (this.unresolved(links[seg.link]!)) span.addClass("is-unresolved");
     } else {
       span.addClass("mindmap-studio-footnote");
       const def = this.footnotes.get(seg.footnote!);
@@ -500,7 +501,7 @@ export class MindmapView extends FileView implements HoverParent {
   private linkSignature(): string {
     const out: string[] = [];
     const walk = (n: MindNode) => {
-      for (const l of findLinks(n.text)) out.push(this.resolve(l)?.path ?? "?");
+      for (const l of findLinks(n.text)) out.push(l.url ?? this.resolve(l)?.path ?? "?");
       // Note links too, so the 📝 icon fades when its note goes away elsewhere (fix-node-note-edits decision 4)
       if (n.note) out.push(`📝${this.noteFile(n)?.path ?? "?"}`);
       n.children.forEach(walk);
@@ -834,16 +835,17 @@ export class MindmapView extends FileView implements HoverParent {
       badge.setAttribute("dominant-baseline", "central");
       badge.textContent = "↗";
       const tip = document.createElementNS(SVG_NS, "title");
-      tip.textContent = "Open link (or Ctrl/Cmd+click the node)";
+      tip.textContent = links.every(l => l.url) ? "Open in browser (or Ctrl/Cmd+click the node)" : "Open link (or Ctrl/Cmd+click the node)";
       badge.appendChild(tip);
       badge.addEventListener("mousedown", e => e.stopPropagation());
       badge.addEventListener("click", e => { e.stopPropagation(); this.openLinks(links, e, (e.ctrlKey || e.metaKey) && e.shiftKey); });
       badge.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); this.openLinks(links, e, true); } });
       g.appendChild(badge);
       // Page preview: Obsidian's Page Preview plugin decides whether the modifier is needed
-      g.addEventListener("mouseover", e => {
+      const note = links.find(l => !l.url);
+      if (note) g.addEventListener("mouseover", e => {
         if ((e.relatedTarget as Node | null) && g.contains(e.relatedTarget as Node)) return;
-        const l = links[0]!;
+        const l = note;
         this.app.workspace.trigger("hover-link", {
           event: e, source: HOVER_SOURCE, hoverParent: this, targetEl: g,
           linktext: l.linkpath + l.subpath, sourcePath: this.file?.path ?? "",
@@ -1812,7 +1814,13 @@ export class MindmapView extends FileView implements HoverParent {
 
   // ── Links (note-links) ──────────────────────────────────────────────────────
 
+  /** A note link whose note does not exist; a web address never is (node-web-links decision 4) */
+  private unresolved(l: Link): boolean {
+    return !l.url && !this.resolve(l);
+  }
+
   private resolve(l: Link): TFile | null {
+    if (l.url) return null;
     if (!l.linkpath) return this.file;
     return this.app.metadataCache.getFirstLinkpathDest(l.linkpath, this.file?.path ?? "");
   }
@@ -1821,12 +1829,14 @@ export class MindmapView extends FileView implements HoverParent {
   private openLinks(links: Link[], e: MouseEvent, newTab: boolean): void {
     if (links.length === 1) { void this.follow(links[0]!, newTab); return; }
     const menu = new Menu();
-    for (const l of links) menu.addItem(i => i.setTitle(l.display).setIcon("file-text").onClick(() => void this.follow(l, newTab)));
+    for (const l of links) menu.addItem(i => i.setTitle(l.display).setIcon(l.url ? "globe" : "file-text").onClick(() => void this.follow(l, newTab)));
     menu.showAtMouseEvent(e);
   }
 
   /** Open a link's target: a map file as a mindmap, anything else the way Obsidian does (links-open-notes-as-text) */
   private async follow(l: Link, newTab: boolean): Promise<void> {
+    // Obsidian hands a web address to the system browser (node-web-links decision 4)
+    if (l.url) { window.open(l.url); return; }
     let dest = this.resolve(l);
     if (!dest) dest = await this.createNote(l.linkpath);
     if (!dest) return;

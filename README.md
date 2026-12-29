@@ -59,6 +59,7 @@ To show the map in the note's own tab instead, run **Mindmap Studio: Show curren
 | Cancel a drag | `Esc` |
 | Follow a `[[link]]` | `Ctrl/Cmd` + click the node, or click its ↗ badge (same tab; `Back` returns). A map file opens as a map, any other note as text at the linked heading |
 | Follow in a new tab | `Ctrl/Cmd` + `Shift` + click, or middle-click the ↗ badge |
+| Open a web address | A node can hold `https://…`, `<https://…>` or `[label](https://…)`; it is underlined, and `Ctrl/Cmd` + click or the ↗ badge opens it in your browser. A node with several links shows a menu |
 | Insert a link | Type `[[` while renaming a node and pick a note |
 | Preview a linked note | Hover a linked node with `Ctrl/Cmd` held (Page Preview core plugin) |
 | Label a line | Double-click the line or its label, or `Shift` + `F2` for the line into the selected node; save an empty label to remove it |
