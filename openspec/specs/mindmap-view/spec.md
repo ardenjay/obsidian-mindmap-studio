@@ -36,28 +36,30 @@ another mindmap.
 - **THEN** 心智圖在新分頁開啟，而不是分割窗格
 
 ### Requirement: 繪製心智圖
-
-view SHALL 以 SVG 繪製節點與連線：根在中間；第一層節點依筆記順序分為兩組，前一組在根的右側、後一組在左側，兩組各自由上到下排列；分界 SHALL 自動選在使兩側總高度最接近之處（只有一個第一層節點時全部在右側）。右側子樹向右展開、左側子樹向左展開；兄弟節點垂直排列且互不重疊；每個子樹相對其父節點垂直置中。收合標記 SHALL 畫在節點朝外的一側。節點顯示純文字；`[[目標|別名]]` SHALL 顯示別名，`[[目標]]` 顯示目標。待辦節點 SHALL 顯示其完成狀態。左右分配只影響畫面，MUST NOT 寫入筆記或其他檔案。
+The view SHALL draw nodes and lines as SVG with the root in the middle. First-level nodes SHALL be split in note order,
+the first group right of the root and the rest left, where the heights of the two sides are closest. Subtrees SHALL grow
+outwards, without overlaps, each centred on its parent, with the fold mark on the outer side. `[[target|alias]]` SHALL
+show the alias, `[[target]]` the target, and tasks their state. The split MUST NOT be written to any file.
 
 #### Scenario: 不重疊
 
-- **WHEN** 任一棵樹完成版面配置
-- **THEN** 任兩個節點的外框不相交；右側的子節點在父節點右側，左側的子節點在父節點左側
+- **WHEN** any tree has been laid out
+- **THEN** no two node boxes overlap; children are right of their parent on the right side and left of it on the left side
 
 #### Scenario: 左右平衡
 
-- **WHEN** 根有四個高度相同的第一層節點
-- **THEN** 前兩個在右側、後兩個在左側
+- **WHEN** the root has four first-level nodes of equal height
+- **THEN** the first two are on the right and the last two on the left
 
 #### Scenario: 只有一個第一層節點
 
-- **WHEN** 根只有一個第一層節點
-- **THEN** 它與其所有子孫都在右側
+- **WHEN** the root has only one first-level node
+- **THEN** it and all its descendants are on the right
 
 #### Scenario: 連結文字
 
-- **WHEN** 節點文字含 `[[RAG 檢索增強|RAG]]`
-- **THEN** 圖上顯示「RAG」
+- **WHEN** a node's text contains `[[RAG 檢索增強|RAG]]`
+- **THEN** the map shows "RAG"
 
 ### Requirement: 平移、縮放與收合
 
@@ -450,3 +452,87 @@ Obsidian's normal viewer.
 #### Scenario: Unresolved link
 - **WHEN** no `New.md` exists and the user follows `[[New]]`
 - **THEN** `New.md` is created and shown in the editor
+
+### Requirement: First-level nodes go clockwise
+First-level nodes SHALL follow their order in the note clockwise round the root, starting at the top right: those on
+the right from top to bottom, then those on the left from bottom to top. This SHALL also hold when sides are pinned.
+Nodes below the first level SHALL go from top to bottom on both sides.
+
+#### Scenario: Four branches
+- **WHEN** the note has the first-level nodes A, B, C and D of equal height
+- **THEN** A is at the top right, B at the bottom right, C at the bottom left and D at the top left
+
+#### Scenario: Children on the left
+- **WHEN** C is on the left and has the children c1 and c2
+- **THEN** c1 is above c2
+
+#### Scenario: Pinned sides
+- **WHEN** A and C are pinned left and B right
+- **THEN** C is above A on the left
+
+### Requirement: Web addresses in nodes
+A web address in a node's text SHALL be drawn and followed like a note link: underlined, with the ↗ badge, opened in
+the browser by the badge or Ctrl/Cmd + click, and listed in the menu of a node with several links. It SHALL be found as
+`[label](https://…)`, shown as its label, and as `<https://…>` or a bare address, shown as the address. Only `http` and
+`https` SHALL count, and not inside code, formulas or wikilinks. A bare address SHALL not end in `.,;:!?` or an
+unmatched `)`.
+
+#### Scenario: Markdown link
+- **WHEN** a node's text is `Docs: [guide](https://example.com/guide)`
+- **THEN** the node shows "Docs: guide" with "guide" underlined and the ↗ badge, and clicking the badge opens `https://example.com/guide` in the browser
+
+#### Scenario: Bare address in a sentence
+- **WHEN** a node's text is `See https://example.com/a_b_c.`
+- **THEN** the node shows the address with its underscores, without the full stop, as a link
+
+#### Scenario: A note link and a web address
+- **WHEN** a node holds `[[Plan]]` and `https://example.com`
+- **THEN** clicking ↗ shows a menu with both
+
+#### Scenario: Not a web link
+- **WHEN** a node's text is `` `curl https://example.com` `` or `[x](Note.md)`
+- **THEN** it has no badge and nothing is underlined
+
+### Requirement: Expand and collapse everything
+A mindmap tab's header SHALL have the buttons *Expand all* and *Collapse all*, also offered as commands while the tab
+last used in the main area shows a mindmap. *Expand all* SHALL unfold every node. *Collapse all* SHALL fold every node
+but the root that has a child the map shows. A selected node folded away SHALL pass the selection to its first-level
+node. The folds SHALL be remembered like hand-made ones; the note SHALL NOT change.
+
+#### Scenario: Collapse all
+- **WHEN** a map has the first-level nodes A and B, each with children and grandchildren, and the user clicks *Collapse all* in the tab's header
+- **THEN** only the root, A and B are shown, and A and B show they are folded
+
+#### Scenario: Expand all
+- **WHEN** the user then runs the command *Expand all*
+- **THEN** every node is shown
+
+#### Scenario: The selected node is folded away
+- **WHEN** a grandchild of A is selected and the user runs *Collapse all*
+- **THEN** A is selected
+
+#### Scenario: Not a mindmap
+- **WHEN** the tab last used in the main area shows a note as text
+- **THEN** neither command is offered
+
+### Requirement: Tag colours
+A node whose text holds an Obsidian tag SHALL be drawn with a border, a light fill and the tag text in that tag's
+colour; the first coloured tag counts. Each tag SHALL have a colour without setup, the same in every map. A colour set
+in the settings SHALL win, and a nested tag SHALL take its parent's set colour unless it has one. The settings SHALL
+be able to switch tag colours off. Tags in code, formulas, links and comments SHALL not count.
+
+#### Scenario: Same tag, same colour
+- **WHEN** two nodes in different branches hold `#idea`
+- **THEN** both have the same border and fill colour, and nodes without tags keep the theme's look
+
+#### Scenario: Colour from the settings
+- **WHEN** the settings give `#topic` red and a node holds `#topic/sub`
+- **THEN** the node is red
+
+#### Scenario: Choose a colour on the map
+- **WHEN** the user right-clicks a node holding `#idea`, chooses **Colour of #idea…** and picks green
+- **THEN** every `#idea` node in every open map turns green, and **Use its own colour** brings the first colour back
+
+#### Scenario: Not a tag
+- **WHEN** a node's text is `issue #12` or `` `#x` ``
+- **THEN** it is not coloured

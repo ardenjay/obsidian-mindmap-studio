@@ -38,25 +38,25 @@ note safely.
 - **THEN** 該節點、其所有子孫與歸屬內容的行都被移除，其他行不變
 
 ### Requirement: 移動、升級與降級
-
-Alt+↑／Alt+↓ SHALL 把節點（連同子樹與歸屬內容）與前一個／後一個兄弟交換位置。Alt+→ SHALL 降級：清單節點成為前一個兄弟的最後一個子節點，標題節點層級加一（至多 H6）；Alt+← SHALL 升級：清單節點成為父節點的下一個兄弟，標題節點層級減一（至少 H1）。子樹的縮排或標題層級 SHALL 隨之調整。無法執行的移動（沒有對應的兄弟、已到 H1／H6）SHALL 不做任何事。
-
-使用者 SHALL 能把節點拖放到另一個節點上，使其成為目標的最後一個子節點；目標是自己或自己的子孫、或會把標題放進清單項目底下時，SHALL 顯示不可放置且不做任何事。
+Alt+↑ and Alt+↓ SHALL swap a node, with its subtree and content, with the previous or next sibling; on the left of the
+first level, see *Up and down follow the map on the left*. Alt+→ SHALL indent and Alt+← outdent it: a list item becomes
+the previous sibling's last child or its parent's next sibling, a heading changes one level within H1–H6. A node dropped
+on another SHALL become its last child. What is not possible SHALL change nothing.
 
 #### Scenario: 交換兄弟
 
-- **WHEN** 選取 `- b`（前一個兄弟為 `- a`）後按 Alt+↑
-- **THEN** 筆記中 b 的整個區塊移到 a 之前
+- **WHEN** `- b`, whose previous sibling is `- a`, is selected on the right or below the first level, and the user presses Alt+↑
+- **THEN** the whole block of b moves before a in the note
 
 #### Scenario: 降級清單項目
 
-- **WHEN** 選取 `- b`（前一個兄弟為 `- a`）後按 Alt+→
-- **THEN** b 與其子樹縮排加一層，成為 a 的最後一個子節點
+- **WHEN** `- b`, whose previous sibling is `- a`, is selected and the user presses Alt+→
+- **THEN** b and its subtree are indented one level and become a's last child
 
 #### Scenario: 不允許把標題拖進清單
 
-- **WHEN** 使用者把標題節點拖到清單節點上
-- **THEN** 顯示不可放置，放開後筆記不變
+- **WHEN** the user drags a heading node onto a list node
+- **THEN** it is shown as not allowed, and releasing leaves the note unchanged
 
 ### Requirement: 寫回筆記的安全性
 
@@ -140,18 +140,28 @@ Ctrl+Z SHALL 復原 view 中最近一次編輯、Ctrl+Shift+Z SHALL 重做。復
 - **THEN** 結果與既有行為相同：成為目標的最後一個子節點
 
 ### Requirement: 左半邊的拖放
-
-拖放規則 SHALL 在左右兩側都適用。游標在空白處時，左側以游標右側最近的節點為父節點、右側以游標左側最近的節點為父節點。拖到根的某一側時，插入位置 SHALL 只依該側的第一層節點決定。把第一層節點拖到另一側 SHALL 以調整筆記中的順序達成，不另存左右資訊；預覽 SHALL 顯示重新平衡後的實際位置。
+Drops SHALL work on both sides. In empty space the parent SHALL be the nearest node towards the root, and beside the root
+only the first-level nodes on that side SHALL decide the place. Among first-level nodes on the left, whose order in the
+note goes upwards, dropping above a node SHALL put it after that node in the note and dropping below SHALL put it before.
+The preview SHALL show the node where it will be.
 
 #### Scenario: 左側空白處插入
 
-- **WHEN** 使用者把節點拖到左側某節點的左方空白處，高度在它第一個子節點之上
-- **THEN** 預覽顯示該節點將成為左側那個節點的第一個子節點
+- **WHEN** the user drags a node into the empty space left of a node on the left side, higher than its first child
+- **THEN** the preview shows it as the first child of that node
 
 #### Scenario: 拖到另一側
 
-- **WHEN** 使用者把右側的第一層節點拖到左側第一層節點之間
-- **THEN** 筆記中第一層的順序隨之改變，放開後依新順序重新平衡
+- **WHEN** the user drags a first-level node from the right between two first-level nodes on the left
+- **THEN** it is between those two in the note and on the map
+
+#### Scenario: Above the top left node
+- **WHEN** the user drops a first-level node beside the root, above the top node on the left
+- **THEN** it is the last first-level node in the note and at the top left of the map
+
+#### Scenario: Below the bottom left node
+- **WHEN** the user drops a first-level node on the lower edge of the bottom node on the left
+- **THEN** it is before that node in the note and below it on the map
 
 ### Requirement: 拖到某一側會固定在該側
 
@@ -224,3 +234,38 @@ and when the node is dropped below the last node on the right while other nodes 
 #### Scenario: Past the last right node with others on the left
 - **WHEN** Introduction is on the right, Index Phase, Query Phase and 評估 are pinned on the left, and the user releases Index Phase below Introduction on the right
 - **THEN** the preview shows Index Phase on the right below Introduction, and after release `mindmap-right` lists Introduction and Index Phase
+
+### Requirement: Up and down follow the map on the left
+On a first-level node on the left, where the note's order goes upwards, ↑ SHALL select the next sibling and ↓ the previous
+one, and Alt+↑ and Alt+↓ SHALL swap the node with them. ↓ on the last node on the right SHALL select the first one on the
+left, and ↓ there SHALL go back. Alt+→ SHALL still use the sibling before it in the note.
+
+#### Scenario: Selecting on the left
+- **WHEN** C is at the bottom left with D above it, and the user selects C and presses ↑
+- **THEN** D is selected
+
+#### Scenario: Moving on the left
+- **WHEN** the user selects C in the same map and presses Alt+↑
+- **THEN** C is after D in the note and above it on the map
+
+#### Scenario: From the right side to the left
+- **WHEN** B is at the bottom right and C at the bottom left, and the user selects B and presses ↓
+- **THEN** C is selected
+
+### Requirement: Tag several nodes at once
+Shift + click SHALL add a node to the picked set, or take it out, shown with a dashed outline; a plain click or `Esc`
+SHALL empty it. Right-click on a picked node SHALL offer **Add tag…**, with the vault's tags suggested, writing the tag
+at the end of each picked node's text before any mindmap comment, and **Remove tag** for each tag they hold. The root
+SHALL not be picked. Each SHALL be one undo step. Other keys SHALL act on the selected node only.
+
+#### Scenario: Add a tag to three nodes
+- **WHEN** the user Shift + clicks three nodes in different branches, right-clicks one, chooses **Add tag…** and enters `idea`
+- **THEN** each of the three lines ends with ` #idea`, they share one colour, and one undo removes all three tags
+
+#### Scenario: Remove a tag
+- **WHEN** two picked nodes hold `#idea` and the user chooses **Remove tag** → `#idea`
+- **THEN** the tag and the space before it are gone from both lines
+
+#### Scenario: Before a mindmap comment
+- **WHEN** a picked node's line is `- Plan %%mindmap: side right%%` and `#idea` is added
+- **THEN** the line becomes `- Plan #idea %%mindmap: side right%%`
